@@ -79,7 +79,14 @@ el('l-submit').addEventListener('click', async () => {
   clearErr('l-error');
   const pw = el<HTMLInputElement>('l-pw').value;
   if (!pw) { setErr('l-error', 'Password required'); return; }
+  // Argon2id takes a second or more: say so, and take no second click meanwhile.
+  const submit = el<HTMLButtonElement>('l-submit');
+  const label = submit.textContent;
+  submit.disabled = true;
+  submit.textContent = 'Unlocking…';
   const result = await send({ type: 'UNLOCK', password: pw });
+  submit.disabled = false;
+  submit.textContent = label;
   if (!result['ok']) { setErr('l-error', (result['error'] as string) || 'Wrong password'); return; }
   el('m-pubkey').textContent = result['pubkeyHex'] as string;
   show('main');

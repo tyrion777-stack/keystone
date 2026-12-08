@@ -110,7 +110,7 @@ approveBtn.addEventListener('click', async () => {
 
   const label = approveBtn.textContent;
   approveBtn.disabled = true;
-  approveBtn.textContent = 'Signing…';
+  approveBtn.textContent = needPassword ? 'Unlocking…' : 'Signing…';
   errEl.textContent = '';
 
   const result = await chrome.runtime.sendMessage({
