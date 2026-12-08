@@ -7,12 +7,15 @@
 //   - approval: the answer to a service's signed request (core/src/request.rs), only when the
 //     request is valid, is for this page's own origin, and is signed by the key this site used
 //     before (pinned on first use).
+// Each is signed as its own kind ('signin', 'approval'), so neither can be passed off as the
+// other or as any other kind of message.
 
 import {
   KeystoneCoreError,
   signInContent,
   verifyRequest,
   type Purpose,
+  type SignatureKind,
   type SignedMessage,
 } from '../../wasm/js/keystone-core';
 import { isSignInChallenge } from './signing-policy';
@@ -104,17 +107,23 @@ export async function prepareApproval(
   };
 }
 
+/** What to sign, and as which kind of message. */
+export interface ToSign {
+  kind: SignatureKind;
+  content: string;
+}
+
 /**
- * The text to sign once the person approves. An approval is checked again here, at the moment
- * of signing: the request may have expired, or this site's key been pinned, since the window
- * opened.
+ * The text to sign once the person approves, and the kind to sign it as. An approval is
+ * checked again here, at the moment of signing: the request may have expired, or this site's
+ * key been pinned, since the window opened.
  */
-export async function contentToSign(p: Pending, pins: Pins, now?: number): Promise<string> {
-  if (p.kind === 'sign-in') return p.content;
+export async function contentToSign(p: Pending, pins: Pins, now?: number): Promise<ToSign> {
+  if (p.kind === 'sign-in') return { kind: 'signin', content: p.content };
   if (p.kind === 'blocked') throw new Refused('This site’s key changed; nothing was signed');
   const again = await prepareApproval(p.signed, p.origin, pins, now);
   if (again.kind !== 'approve') throw new Refused('This site’s key changed; nothing was signed');
-  return (await verifyRequest(p.signed, now)).approvalContent;
+  return { kind: 'approval', content: (await verifyRequest(p.signed, now)).approvalContent };
 }
 
 /** Remember this site's key the first time the person approves one of its requests. */

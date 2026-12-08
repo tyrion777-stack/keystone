@@ -3,7 +3,7 @@ import { blake3 } from '@noble/hashes/blake3.js';
 import { argon2id } from '@noble/hashes/argon2.js';
 import { gcm } from '@noble/ciphers/aes.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import type { SignedMessage } from '../../../wasm/js/keystone-core';
+import { signingPreimage, type SignatureKind, type SignedMessage } from '../../../wasm/js/keystone-core';
 
 // 32 MB on mobile — lighter than extension (64 MB) for lower-end devices
 const ARGON2_PARAMS = { m: 32768, t: 3, p: 1, dkLen: 32 };
@@ -25,21 +25,27 @@ export function seedFromHex(hex: string): Uint8Array {
 	return bytes;
 }
 
-// Mirrors Identity::sign() in keystone-core exactly:
-//   blake3(challenge) → hex → ed25519.sign(utf8(hex), seed)
-export function signChallenge(seed: Uint8Array, challenge: string): string {
+// The old form, with no kind: blake3(challenge) → hex → ed25519.sign(utf8(hex), seed), as the
+// deprecated Identity::sign() in keystone-core does.
+//
+// Only for the old ks_sign and ks_add_device codes, which carry a bare challenge: the services
+// that issue them verify exactly these bytes, so they must not change until those flows are
+// retired. Never use it for anything else; everything else is signed with signMessage.
+export function signBareChallengeLegacy(seed: Uint8Array, challenge: string): string {
 	const hashHex = bytesToHex(blake3(new TextEncoder().encode(challenge)));
 	return bytesToHex(ed25519.sign(new TextEncoder().encode(hashHex), seed));
 }
 
-// A SignedMessage, as keystone-core reads it: the content, its Blake3 hex, and the signature
-// over that hex.
-export function signMessage(seed: Uint8Array, content: string): SignedMessage {
+// A SignedMessage of one kind, as Identity::sign_as() in core makes it: the content, its Blake3
+// hex, and the signature over "keystone/v1/" + kind + 0x00 + that hex. The kind is in the signed
+// bytes, so the signature verifies as that kind of message and as no other.
+export function signMessage(seed: Uint8Array, kind: SignatureKind, content: string): SignedMessage {
+	const hashHex = bytesToHex(blake3(new TextEncoder().encode(content)));
 	return {
 		author: getPublicKeyHex(seed),
 		content,
-		content_hash: bytesToHex(blake3(new TextEncoder().encode(content))),
-		signature: signChallenge(seed, content)
+		content_hash: hashHex,
+		signature: bytesToHex(ed25519.sign(signingPreimage(kind, hashHex), seed))
 	};
 }
 

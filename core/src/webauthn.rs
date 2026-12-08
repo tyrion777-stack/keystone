@@ -1,10 +1,17 @@
 //! Passkeys (WebAuthn): a person signs in with the key their phone or browser already holds,
 //! before the Keystone app exists.
 //!
-//! A passkey does not sign Keystone's Blake3 hex. It signs
+//! A passkey does not sign Keystone's preimage (`identity::signing_preimage`). It signs
 //! `authenticatorData || sha256(clientDataJSON)`, so passkeys have their own types here rather
 //! than going through `SignedMessage`. Only P-256 passkeys (COSE algorithm -7, ES256) are
 //! accepted for now.
+//!
+//! Because a passkey cannot sign the preimage, what it is signing for goes into the challenge.
+//! For a sign-in or a link the challenge is random bytes from the service, as before. To tie a
+//! passkey to a message of some kind, the challenge is
+//! `identity::passkey_challenge(kind, content)`: the Blake3 hash of the preimage, so the kind
+//! is bound exactly as it is for a key's own signature (`VerifiedRequest::passkey_challenge`
+//! does this for an approval).
 //!
 //! Linking (registration) is not signed: with attestation "none" the browser simply hands the
 //! service a public key, and trust in it comes from the service's own page served over HTTPS.

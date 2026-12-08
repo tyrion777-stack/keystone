@@ -26,7 +26,7 @@ const person = new Uint8Array(32).fill(0x33);
 const keyOf = (seed: Uint8Array) => bytesToHex(ed25519.getPublicKey(seed));
 
 function request(over: Record<string, unknown> = {}, seed = service) {
-	return signMessage(seed, JSON.stringify({
+	return signMessage(seed, 'request', JSON.stringify({
 		kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
 		nonce: 'b2'.repeat(16), issued_at: NOW - 10, expires_at: NOW + 110, ...over
 	}));
@@ -116,7 +116,7 @@ describe('prepare', () => {
 		await expect(prepare(scan(), {}, NOW + 1000)).rejects.toBeInstanceOf(Refused);
 		const tampered = { ...request(), content: request({ purpose: 'check-in' }).content };
 		await expect(prepare(scan(tampered), {}, NOW)).rejects.toBeInstanceOf(Refused);
-		await expect(prepare(scan(signMessage(service, '{"kind":"keystone.approval"}')), {}, NOW)).rejects.toBeInstanceOf(Refused);
+		await expect(prepare(scan(signMessage(service, 'request', '{"kind":"keystone.approval"}')), {}, NOW)).rejects.toBeInstanceOf(Refused);
 	});
 
 	it('blocks an origin whose key changed', async () => {
@@ -135,8 +135,10 @@ describe('contentToSign and pinning', () => {
 	it('signs an approval the service accepts, and pins on the first approval only', async () => {
 		const issued = request();
 		const p = await prepare(scan(issued), {}, NOW);
-		const approval = signMessage(person, await contentToSign(p, {}, NOW));
-		expect(await verifyApproval(approval, issued, NOW)).toMatchObject({ person: keyOf(person), purpose: 'link' });
+		const toSign = await contentToSign(p, {}, NOW);
+		expect(toSign.kind).toBe('approval');
+		const approval = signMessage(person, 'approval', toSign.content);
+		expect(await verifyApproval(approval, issued, NOW, 'reject')).toMatchObject({ person: keyOf(person), purpose: 'link', form: 'domain' });
 		const pins = pinAfterApproval(p, {}, NOW);
 		expect(pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW } });
 		expect(pinAfterApproval(p, pins!, NOW)).toBeNull();
@@ -151,6 +153,6 @@ describe('contentToSign and pinning', () => {
 
 	it('signs only the challenge for old codes', async () => {
 		const p = await prepare(parseQr(qr({ type: 'ks_sign', challenge: 'ab'.repeat(32), origin: ORIGIN })), {}, NOW);
-		expect(await contentToSign(p, {}, NOW)).toBe('ab'.repeat(32));
+		expect(await contentToSign(p, {}, NOW)).toEqual({ kind: null, content: 'ab'.repeat(32) });
 	});
 });

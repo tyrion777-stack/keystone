@@ -14,6 +14,63 @@ export interface SignedMessage {
 
 export type Purpose = 'link' | 'check-in' | 'sign';
 
+/**
+ * What a signature is for. It is part of the signed bytes, so a signature made for one kind
+ * never verifies as another. The list is closed (core/src/identity.rs); there is no generic kind.
+ */
+export type SignatureKind =
+  | 'signin'
+  | 'request'
+  | 'approval'
+  | 'pair'
+  | 'file-offer'
+  | 'grant'
+  | 'revocation'
+  | 'follow';
+
+export const SIGNATURE_KINDS: readonly SignatureKind[] = [
+  'signin', 'request', 'approval', 'pair', 'file-offer', 'grant', 'revocation', 'follow',
+];
+
+/**
+ * Whether a check still takes signatures in the old form, made over the content hash alone
+ * with no kind. 'accept' is the default, for the changeover; 'reject' takes the new form only.
+ */
+export type Legacy = 'accept' | 'reject';
+
+/** Which form a checked signature was in. 'legacy' only ever comes back under 'accept'. */
+export type SignatureForm = 'domain' | 'legacy';
+
+const SIGNING_DOMAIN = 'keystone/v1/';
+const HASH_HEX = /^[0-9a-f]{64}$/;
+
+/**
+ * The bytes a key signs for content of this kind:
+ *
+ *   "keystone/v1/" || kind || 0x00 || contentHashHex
+ *
+ * where contentHashHex is the lowercase hex of blake3(utf8(content)), 64 characters. Ed25519
+ * signs these bytes. They hold a zero byte, so sign them as bytes, never as text.
+ *
+ * Synchronous and with no dependencies: the caller hashes. Throws on a kind outside the list
+ * or a hash that is not 64 lowercase hex characters.
+ */
+export function signingPreimage(kind: SignatureKind, contentHashHex: string): Uint8Array {
+  if (typeof kind !== 'string' || !SIGNATURE_KINDS.includes(kind)) {
+    throw new KeystoneCoreError('unknown signature kind');
+  }
+  if (typeof contentHashHex !== 'string' || !HASH_HEX.test(contentHashHex)) {
+    throw new KeystoneCoreError('content hash must be 64 lowercase hex characters');
+  }
+  const head = SIGNING_DOMAIN + kind;
+  const out = new Uint8Array(head.length + 1 + contentHashHex.length);
+  // Everything here is ASCII, so one character is one byte.
+  for (let i = 0; i < head.length; i++) out[i] = head.charCodeAt(i);
+  out[head.length] = 0;
+  for (let i = 0; i < contentHashHex.length; i++) out[head.length + 1 + i] = contentHashHex.charCodeAt(i);
+  return out;
+}
+
 export interface ServiceRequest {
   kind: 'keystone.request';
   v: number;
@@ -32,8 +89,10 @@ export interface VerifiedRequest {
   serviceKey: string;
   request: ServiceRequest;
   hash: string;
-  /** What the person signs, with the SignedMessage rule, to approve this request. */
+  /** What the person signs, as kind 'approval', to approve this request. */
   approvalContent: string;
+  /** The form the request's own signature was in. */
+  form: SignatureForm;
 }
 
 /** A check failed. `message` says which; its wording is not stable. */
@@ -85,13 +144,18 @@ export function nowSeconds(): number {
 }
 
 /** Check a service's signed request: its signature, every field, and its time window. */
-export async function verifyRequest(signed: SignedMessage, now = nowSeconds()): Promise<VerifiedRequest> {
-  const a = await call({ op: 'verify_request', signed, now });
+export async function verifyRequest(
+  signed: SignedMessage,
+  now = nowSeconds(),
+  legacy: Legacy = 'accept',
+): Promise<VerifiedRequest> {
+  const a = await call({ op: 'verify_request', signed, now, legacy });
   return {
     serviceKey: a['service_key'] as string,
     request: a['request'] as ServiceRequest,
     hash: a['hash'] as string,
     approvalContent: a['approval_content'] as string,
+    form: a['form'] as SignatureForm,
   };
 }
 
@@ -100,17 +164,47 @@ export async function signInContent(origin: string, challenge: string): Promise<
   return (await call({ op: 'sign_in_content', origin, challenge }))['content'] as string;
 }
 
-/** A service's check of a sign-in. Returns the person's key, wire form. */
-export async function verifySignIn(signed: SignedMessage, origin: string, challenge: string): Promise<string> {
-  return (await call({ op: 'verify_sign_in', signed, origin, challenge }))['person'] as string;
+/**
+ * A service's check of a sign-in. Returns the person's key, wire form. To learn which form the
+ * signature was in, ask `verifyAs(signed, 'signin')`.
+ */
+export async function verifySignIn(
+  signed: SignedMessage,
+  origin: string,
+  challenge: string,
+  legacy: Legacy = 'accept',
+): Promise<string> {
+  return (await call({ op: 'verify_sign_in', signed, origin, challenge, legacy }))['person'] as string;
 }
 
-/** A service's check of an approval against the request it issued. */
+/**
+ * A service's check of an approval against the request it issued. `legacy` covers both
+ * signatures; `form` is the approval's and `requestForm` the request's.
+ */
 export async function verifyApproval(
   approval: SignedMessage,
   issued: SignedMessage,
   now = nowSeconds(),
-): Promise<{ person: string; purpose: Purpose; nonce: string }> {
-  const a = await call({ op: 'verify_approval', approval, issued, now });
-  return { person: a['person'] as string, purpose: a['purpose'] as Purpose, nonce: a['nonce'] as string };
+  legacy: Legacy = 'accept',
+): Promise<{ person: string; purpose: Purpose; nonce: string; form: SignatureForm; requestForm: SignatureForm }> {
+  const a = await call({ op: 'verify_approval', approval, issued, now, legacy });
+  return {
+    person: a['person'] as string,
+    purpose: a['purpose'] as Purpose,
+    nonce: a['nonce'] as string,
+    form: a['form'] as SignatureForm,
+    requestForm: a['request_form'] as SignatureForm,
+  };
+}
+
+/**
+ * Check a signature as one kind of message: the signature and the kind only, the content is
+ * not read. Returns the form it was in; throws if it does not verify as that kind.
+ */
+export async function verifyAs(
+  signed: SignedMessage,
+  kind: SignatureKind,
+  legacy: Legacy = 'accept',
+): Promise<SignatureForm> {
+  return (await call({ op: 'verify_as', signed, kind, legacy }))['form'] as SignatureForm;
 }

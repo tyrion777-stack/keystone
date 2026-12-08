@@ -4,19 +4,48 @@
 //! One call, JSON in and JSON out: `handle` does the work and is tested natively; the exports
 //! at the bottom only move bytes across the WebAssembly boundary. Every answer is
 //! `{"ok":true,...}` or `{"ok":false,"error":"..."}`.
+//!
+//! Every check takes an optional `legacy`: `"accept"` (the default) also takes signatures in
+//! the old form, made with no kind; `"reject"` takes the domain-separated form only. Any other
+//! value is a bad call. Every check answers with `form`: `"domain"` or `"legacy"`, the form of
+//! the signature it checked.
 
 use keystone_core::{
-    KeystoneError, ServiceRequest, SignedMessage, sign_in_content, verify_approval, verify_sign_in,
+    KeystoneError, Legacy, ServiceRequest, SignatureKind, SignedMessage, sign_in_content,
+    verify_approval, verify_sign_in,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// The `legacy` argument. Left out, it is `accept`; anything but these two words is refused.
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum LegacyArg {
+    #[default]
+    Accept,
+    Reject,
+}
+
+impl From<LegacyArg> for Legacy {
+    fn from(arg: LegacyArg) -> Self {
+        match arg {
+            LegacyArg::Accept => Legacy::Accept,
+            LegacyArg::Reject => Legacy::Reject,
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
     /// Check a service's signed request at `now` (Unix seconds). Also returns the text the
     /// person signs to approve it.
-    VerifyRequest { signed: SignedMessage, now: u64 },
+    VerifyRequest {
+        signed: SignedMessage,
+        now: u64,
+        #[serde(default)]
+        legacy: LegacyArg,
+    },
     /// The text a browser signs to sign in at `origin`.
     SignInContent { origin: String, challenge: String },
     /// What a service runs on a sign-in.
@@ -24,12 +53,24 @@ enum Call {
         signed: SignedMessage,
         origin: String,
         challenge: String,
+        #[serde(default)]
+        legacy: LegacyArg,
     },
     /// What a service runs on an approval.
     VerifyApproval {
         approval: SignedMessage,
         issued: SignedMessage,
         now: u64,
+        #[serde(default)]
+        legacy: LegacyArg,
+    },
+    /// Check a signature as one kind of message, by the kind's name. The signature and the
+    /// kind only: the content is not read.
+    VerifyAs {
+        signed: SignedMessage,
+        kind: String,
+        #[serde(default)]
+        legacy: LegacyArg,
     },
 }
 
@@ -49,13 +90,18 @@ pub fn handle(input: &str) -> String {
 
 fn run(call: Call) -> Result<Value, KeystoneError> {
     Ok(match call {
-        Call::VerifyRequest { signed, now } => {
-            let verified = ServiceRequest::verify(&signed, now)?;
+        Call::VerifyRequest {
+            signed,
+            now,
+            legacy,
+        } => {
+            let verified = ServiceRequest::verify(&signed, now, legacy.into())?;
             json!({
                 "service_key": verified.service_key.to_wire(),
                 "request": verified.request,
                 "hash": verified.hash,
                 "approval_content": verified.approval_content()?,
+                "form": form(&signed, SignatureKind::Request, legacy)?,
             })
         }
         Call::SignInContent { origin, challenge } => {
@@ -65,20 +111,45 @@ fn run(call: Call) -> Result<Value, KeystoneError> {
             signed,
             origin,
             challenge,
-        } => json!({ "person": verify_sign_in(&signed, &origin, &challenge)?.to_wire() }),
+            legacy,
+        } => json!({
+            "person": verify_sign_in(&signed, &origin, &challenge, legacy.into())?.to_wire(),
+            "form": form(&signed, SignatureKind::SignIn, legacy)?,
+        }),
         Call::VerifyApproval {
             approval,
             issued,
             now,
+            legacy,
         } => {
-            let verified = verify_approval(&approval, &issued, now)?;
+            let verified = verify_approval(&approval, &issued, now, legacy.into())?;
             json!({
                 "person": verified.person.to_wire(),
                 "purpose": verified.purpose,
                 "nonce": verified.nonce,
+                "form": form(&approval, SignatureKind::Approval, legacy)?,
+                "request_form": form(&issued, SignatureKind::Request, legacy)?,
             })
         }
+        Call::VerifyAs {
+            signed,
+            kind,
+            legacy,
+        } => {
+            let kind = SignatureKind::from_name(&kind)
+                .ok_or_else(|| KeystoneError::Request(format!("unknown kind {kind:?}")))?;
+            json!({ "form": form(&signed, kind, legacy)? })
+        }
     })
+}
+
+/// Which form `signed` verifies in, as `kind`: `"domain"` or `"legacy"`.
+fn form(
+    signed: &SignedMessage,
+    kind: SignatureKind,
+    legacy: LegacyArg,
+) -> Result<&'static str, KeystoneError> {
+    Ok(signed.verify_as(kind, legacy.into())?.as_str())
 }
 
 #[cfg(target_arch = "wasm32")]

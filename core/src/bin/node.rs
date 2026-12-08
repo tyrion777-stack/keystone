@@ -7,10 +7,10 @@ use futures::StreamExt;
 use keystone_core::{
     content::{ContentRecord, ContentStore, content_dht_key},
     follow::{
-        FollowPayload, FollowStore, RevocationPayload, create_follow, create_revocation,
-        revocation_dht_key,
+        FollowPayload, FollowStore, create_follow, create_revocation, revocation_dht_key,
+        verify_revocation,
     },
-    identity::{Identity, SignedMessage},
+    identity::{Identity, Legacy, SignatureKind, SignedMessage},
     network::{KeystoneBehaviourEvent, build_swarm_with_keypair, keypair_from_identity},
     protocol::{ChunkRequest, ChunkResponse, ContentResponse, FollowRequest, FollowResponse},
 };
@@ -207,7 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(ref followee_pubkey) = follow_key {
         let record = create_follow(&identity, followee_pubkey);
-        follow_store.add(record).unwrap();
+        follow_store.add(record, Legacy::Reject).unwrap();
         println!(
             "\n[f] Follow recorded : {} → {}",
             &identity.public_key_hex()[..12],
@@ -410,8 +410,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         response.records.len()
                     );
                     for record in &response.records {
-                        match record.verify() {
-                            Ok(()) => {
+                        // Peers on older versions still send follows in the old form.
+                        match record.verify_as(SignatureKind::Follow, Legacy::Accept) {
+                            Ok(_) => {
                                 println!("  [✓] Signature valid");
                                 if let Ok(p) =
                                     serde_json::from_str::<FollowPayload>(&record.content)
@@ -640,15 +641,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Ok(signed) =
                                 serde_json::from_slice::<SignedMessage>(&record.record.value)
                             {
-                                if signed.verify().is_ok() {
-                                    if let Ok(p) =
-                                        serde_json::from_str::<RevocationPayload>(&signed.content)
-                                    {
+                                // Old-form revocations stay valid for good: refusing one
+                                // would bring a revoked key back.
+                                match verify_revocation(&signed, Legacy::Accept) {
+                                    Ok(p) => {
                                         println!("      Reason    : {}", p.reason);
                                         println!("      Revoked at: {} (unix)", p.timestamp);
                                     }
-                                } else {
-                                    println!("      (revocation signature invalid — ignored)");
+                                    Err(_) => {
+                                        println!("      (revocation signature invalid — ignored)");
+                                    }
                                 }
                             }
                         } else if let Some(hash) = content_fetch_queries.remove(&id) {

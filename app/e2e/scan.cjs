@@ -38,13 +38,15 @@ async function loadCore() {
   const { bytesToHex, hexToBytes } = await import(`${nm}/@noble/hashes/utils.js`);
   const hex = n => bytesToHex(crypto.getRandomValues(new Uint8Array(n)));
   const b3 = s => bytesToHex(blake3(new TextEncoder().encode(s)));
-  const signAs = (seed, content) => ({ author: bytesToHex(ed25519.getPublicKey(seed)), content, content_hash: b3(content),
-    signature: bytesToHex(ed25519.sign(new TextEncoder().encode(b3(content)), seed)) });
+  // Signed as one kind of message: "keystone/v1/" + kind + 0x00 + the Blake3 hex.
+  const preimage = (kind, h) => new Uint8Array([...new TextEncoder().encode(`keystone/v1/${kind}`), 0, ...new TextEncoder().encode(h)]);
+  const signAs = (seed, kind, content) => ({ author: bytesToHex(ed25519.getPublicKey(seed)), content, content_hash: b3(content),
+    signature: bytesToHex(ed25519.sign(preimage(kind, b3(content)), seed)) });
   const now = () => Math.floor(Date.now() / 1000);
   const ORIGIN = 'https://desk.example.com';
   const serviceKey = crypto.getRandomValues(new Uint8Array(32));
   const otherKey = crypto.getRandomValues(new Uint8Array(32));
-  const request = (over = {}, seed = serviceKey) => signAs(seed, JSON.stringify({
+  const request = (over = {}, seed = serviceKey) => signAs(seed, 'request', JSON.stringify({
     kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
     nonce: hex(16), issued_at: now() - 5, expires_at: now() + 120, ...over }));
   const b64u = s => Buffer.from(s).toString('base64url');
@@ -111,8 +113,9 @@ async function loadCore() {
   await click('Approve');
   const sent = await waitFor('channel-0001');
   check(sent?.type === 'ks_approval', 'approval sent over the relay');
-  const ok = core({ op: 'verify_approval', approval: sent.approval, issued: link, now: now() });
-  check(ok.ok && ok.person === pubkey && ok.purpose === 'link', 'service accepts the approval');
+  const ok = core({ op: 'verify_approval', approval: sent.approval, issued: link, now: now(), legacy: 'reject' });
+  check(ok.ok && ok.person === pubkey && ok.purpose === 'link' && ok.form === 'domain', 'service accepts the approval, signed as an approval');
+  check(!core({ op: 'verify_as', signed: sent.approval, kind: 'signin' }).ok, 'the approval does not pass as a sign-in');
   await home();
 
   // 2. Same key again: remembered.
@@ -120,7 +123,7 @@ async function loadCore() {
   await open({ request: b64u(JSON.stringify(checkIn)), relay: RELAY, channel: 'channel-0002' });
   check((await text()).includes('same key'), 'second request: same key as before');
   await click('Approve');
-  check(core({ op: 'verify_approval', approval: (await waitFor('channel-0002')).approval, issued: checkIn, now: now() }).ok, 'check-in approval accepted');
+  check(core({ op: 'verify_approval', approval: (await waitFor('channel-0002')).approval, issued: checkIn, now: now(), legacy: 'reject' }).ok, 'check-in approval accepted');
   await home();
 
   // 3. Another key for the same origin: blocked, nothing to approve, nothing sent.
@@ -155,7 +158,7 @@ async function loadCore() {
   await click('Approve');
   const legacy = await waitFor('channel-0007');
   check(legacy?.pubkey === pubkey && ed25519.verify(hexToBytes(legacy.signature), new TextEncoder().encode(b3(challenge)), hexToBytes(pubkey)),
-    'old code: signature over the challenge verifies');
+    'old code: signature over the challenge verifies, in the old form');
 
   console.log(results.join('\n'));
   await browser.close(); server.close(); relay.close();

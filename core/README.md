@@ -67,28 +67,46 @@ Any piece of content can be signed. The signature proves:
 2. The content has not been modified since it was signed
 
 > **Important for non-Rust integrations:** The signature is computed over
-> `content_hash.as_bytes()` — the UTF-8 bytes of the Blake3 hex string, not
-> the raw content bytes. When reimplementing verification in JavaScript,
-> Python, or any other language, sign and verify the hex string's bytes,
-> not the original content's bytes. Getting this wrong produces a valid-looking
-> flow that fails verification with no obvious error.
+>
+> ```text
+> "keystone/v1/" || kind || 0x00 || lowercase_hex(blake3(utf8(content)))
+> ```
+>
+> never over the raw content. `kind` says what the signature is for, from a
+> closed list: `signin`, `request`, `approval`, `pair`, `file-offer`, `grant`,
+> `revocation`, `follow`. The hex is the 64-character `content_hash`. Because
+> the kind is inside the signed bytes, a signature made for one kind never
+> verifies as another, whatever the content says. The verifier names the kind
+> it expects; it is not read from the message.
+>
+> The preimage holds a zero byte. Sign and verify it as raw bytes: a signer
+> that takes text, or a C string, may stop at the zero or change it. Getting
+> the preimage wrong produces a valid-looking flow that fails verification
+> with no obvious error. `test-vectors/domain_separation.json` has the exact
+> bytes for every kind.
+>
+> **The old form.** Before 0.3.0 the signature covered the hex alone, with no
+> kind. Verifiers say whether they still take it: `Legacy::Accept` during the
+> changeover, `Legacy::Reject` after. See the changelog for the dates.
+> Upgrade verifiers before signers.
 >
 > **Two key types.** An `author` of bare hex is Ed25519. An `author` starting
 > `p256:` is ECDSA P-256 (the curve phone hardware and passkeys use): SHA-256,
 > 33-byte compressed key, 64-byte `r || s` signature, low-S only. Shared test
-> vectors for both are in the repo's `test-vectors/signed_message.json`.
+> vectors for both are in the repo's `test-vectors/signed_message.json` (old
+> form) and `test-vectors/domain_separation.json`.
 
 ```rust
-use keystone_core::Identity;
+use keystone_core::{Identity, Legacy, SignatureKind};
 
 let identity = Identity::generate();
 
-// Sign any string content
-let signed = identity.sign("hello world");
+// Sign content as one kind of message
+let signed = identity.sign_as(SignatureKind::SignIn, "hello world");
 
-// Verify — works with just the public key, no private key needed
-match signed.verify() {
-    Ok(()) => println!("Valid"),
+// Verify as that kind — works with just the public key, no private key needed
+match signed.verify_as(SignatureKind::SignIn, Legacy::Reject) {
+    Ok(_form) => println!("Valid"),
     Err(e) => println!("Invalid: {e}"),
 }
 
@@ -168,11 +186,13 @@ await fetch('/auth/keystone', { method: 'POST', body: JSON.stringify(signed) });
 ```
 
 ```rust
-use keystone_core::{SignedMessage, verify_sign_in};
+use keystone_core::{Legacy, SignedMessage, verify_sign_in};
 
 let signed: SignedMessage = serde_json::from_slice(&body)?;
 // Your own origin, exactly as the browser shows it, and the challenge you issued.
-let person = verify_sign_in(&signed, "https://desk.example.com", &stored_challenge)?;
+// Legacy::Accept also takes sign-ins from extensions that have not updated yet.
+let person = verify_sign_in(&signed, "https://desk.example.com", &stored_challenge,
+                            Legacy::Accept)?;
 mark_challenge_used(&stored_challenge).await?;
 let user = db.get_user_by_public_key(&person.to_wire()).await?;
 ```
@@ -227,7 +247,10 @@ On a shared computer, such as a front desk, pass `onPhone: true` to `linkPasskey
 the desk computer, and waits 3 minutes instead of 1.
 
 To tie a passkey approval to a signed request (below), use the request's
-`passkey_challenge()` as the challenge.
+`passkey_challenge()` as the challenge. It is the Blake3 hash of the same preimage a key
+would sign to approve (`passkey_challenge(SignatureKind::Approval, approval_content)`), 32
+bytes, so the passkey is bound to the request, your service key, the purpose, and to being an
+approval.
 
 Synced passkeys (Google Password Manager, iCloud Keychain) are made in hardware but copied,
 encrypted, to the person's other devices. A FIDO security key or card is the strictly
@@ -242,7 +265,7 @@ signs every request with its own Keystone identity, and the person's approval si
 exact request back:
 
 ```rust
-use keystone_core::{Purpose, ServiceRequest, verify_approval};
+use keystone_core::{Legacy, Purpose, ServiceRequest, verify_approval};
 
 // Service: issue a request (valid for 2 minutes) and show it as a QR.
 let request = ServiceRequest::new("Front desk", "https://desk.example.com",
@@ -250,11 +273,11 @@ let request = ServiceRequest::new("Front desk", "https://desk.example.com",
 let issued = request.sign(&desk_identity)?;
 
 // Phone: check it, show the name, compare seen.service_key with the key pinned at first link.
-let seen = ServiceRequest::verify(&issued, now)?;
+let seen = ServiceRequest::verify(&issued, now, Legacy::Accept)?;
 let approval = seen.approve(&person_identity)?;
 
 // Service: check the approval against the request it issued, then mark the nonce used.
-let ok = verify_approval(&approval, &issued, now)?;
+let ok = verify_approval(&approval, &issued, now, Legacy::Accept)?;
 mark_used(&ok.nonce)?;               // each nonce must be accepted once
 let person = ok.person;              // the approving key
 ```
