@@ -37,11 +37,17 @@ struct Reply {
     body: String,
 }
 
-/// One HTTP/1.1 request over a fresh connection.
+/// One HTTP/1.1 request with no body over a fresh connection.
 async fn http(addr: SocketAddr, method: &str, path: &str, extra: &str) -> Reply {
+    http_body(addr, method, path, extra, "").await
+}
+
+/// One HTTP/1.1 request over a fresh connection.
+async fn http_body(addr: SocketAddr, method: &str, path: &str, extra: &str, body: &str) -> Reply {
     let mut s = TcpStream::connect(addr).await.unwrap();
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n{extra}\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
+        body.len()
     );
     s.write_all(req.as_bytes()).await.unwrap();
     let mut buf = Vec::new();
@@ -68,12 +74,33 @@ struct Room {
 async fn create_room(addr: SocketAddr) -> Room {
     let r = http(addr, "POST", "/rooms", "").await;
     assert_eq!(r.status, 201, "{}", r.body);
+    room_of(&r)
+}
+
+fn room_of(r: &Reply) -> Room {
     let v: Value = serde_json::from_str(&r.body).unwrap();
     Room {
         id: v["room"].as_str().unwrap().into(),
         desktop: v["desktop_secret"].as_str().unwrap().into(),
         phone: v["phone_secret"].as_str().unwrap().into(),
     }
+}
+
+/// `POST /rooms` with a JSON body.
+async fn post_rooms(addr: SocketAddr, body: &str) -> Reply {
+    http_body(
+        addr,
+        "POST",
+        "/rooms",
+        "Content-Type: application/json\r\n",
+        body,
+    )
+    .await
+}
+
+/// `POST /rooms` asking for the room id `id`.
+async fn request_room(addr: SocketAddr, id: &str) -> Reply {
+    post_rooms(addr, &json!({ "room": id }).to_string()).await
 }
 
 async fn open(addr: SocketAddr, room: &str) -> Ws {
@@ -500,6 +527,235 @@ fn config_reads_the_environment_with_safe_defaults() {
             "{k}={v}"
         );
     }
+}
+
+// Rooms whose id the desktop asks for: `POST /rooms` with `{"room": <32 lowercase hex>}`. A
+// pairing's channel is picked by the service and signed, so the desktop must be able to open
+// exactly that room. The relay still makes both secrets.
+
+const ASKED: &str = "00112233445566778899aabbccddeeff";
+
+#[tokio::test]
+async fn a_requested_room_id_carries_the_answer_end_to_end() {
+    let addr = start(config()).await;
+    let r = request_room(addr, ASKED).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let room = room_of(&r);
+    assert_eq!(room.id, ASKED);
+    for s in [&room.desktop, &room.phone] {
+        assert!(
+            s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()),
+            "{s}"
+        );
+    }
+    assert_ne!(room.desktop, room.phone);
+
+    // The secrets are the relay's own, fresh for every room: asking for an id fixes neither.
+    let other = room_of(&request_room(addr, "ffeeddccbbaa99887766554433221100").await);
+    assert_ne!(room.desktop, other.desktop);
+    assert_ne!(room.phone, other.phone);
+
+    // The id alone opens nothing.
+    let mut stranger = join(addr, ASKED, "phone", &"0".repeat(64)).await;
+    assert_eq!(next(&mut stranger).await, Got::Close(4401));
+
+    let mut desk = join(addr, ASKED, "desktop", &room.desktop).await;
+    let mut phone = join(addr, ASKED, "phone", &room.phone).await;
+    phone.send(Message::text(PAYLOAD)).await.unwrap();
+    assert_eq!(next(&mut desk).await, Got::Text(PAYLOAD.into()));
+    assert_eq!(next(&mut desk).await, Got::Close(1000));
+    assert_eq!(next(&mut phone).await, Got::Close(1000));
+}
+
+#[tokio::test]
+async fn a_requested_id_that_is_live_is_refused_and_replaces_nothing() {
+    let addr = start(config()).await;
+    let room = room_of(&request_room(addr, ASKED).await);
+    let again = request_room(addr, ASKED).await;
+    assert_eq!(again.status, 409, "{}", again.body);
+    assert!(!again.body.contains(&room.desktop) && !again.body.contains(&room.phone));
+
+    // An id the relay made up itself cannot be asked for either while it lives.
+    let issued = create_room(addr).await;
+    assert_eq!(request_room(addr, &issued.id).await.status, 409);
+
+    // The first room is untouched: its secrets still work.
+    let mut desk = join(addr, ASKED, "desktop", &room.desktop).await;
+    let mut phone = join(addr, ASKED, "phone", &room.phone).await;
+    phone.send(Message::text(PAYLOAD)).await.unwrap();
+    assert_eq!(next(&mut desk).await, Got::Text(PAYLOAD.into()));
+}
+
+#[tokio::test]
+async fn a_requested_id_that_was_used_is_refused_until_it_expires() {
+    let addr = start(Config {
+        room_ttl: Duration::from_millis(1500),
+        ..config()
+    })
+    .await;
+    let room = room_of(&request_room(addr, ASKED).await);
+    let mut desk = join(addr, ASKED, "desktop", &room.desktop).await;
+    let mut phone = join(addr, ASKED, "phone", &room.phone).await;
+    phone.send(Message::text(PAYLOAD)).await.unwrap();
+    assert_eq!(next(&mut desk).await, Got::Text(PAYLOAD.into()));
+    assert_eq!(next(&mut desk).await, Got::Close(1000));
+    assert_eq!(next(&mut phone).await, Got::Close(1000));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Answered and finished, but not yet expired: the id is not handed out again, and the
+    // old secrets open nothing.
+    assert_eq!(request_room(addr, ASKED).await.status, 409);
+    let mut late = join(addr, ASKED, "phone", &room.phone).await;
+    assert_eq!(next(&mut late).await, Got::Close(4409));
+    let mut late = join(addr, ASKED, "desktop", &room.desktop).await;
+    assert_eq!(next(&mut late).await, Got::Close(4409));
+
+    // A desktop that left without an answer has used its id too.
+    let other = "ffeeddccbbaa99887766554433221100";
+    let left = room_of(&request_room(addr, other).await);
+    let mut desk = join(addr, other, "desktop", &left.desktop).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    desk.close(None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(request_room(addr, other).await.status, 409);
+
+    // Once it has expired the id is free, with new secrets.
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    let fresh = request_room(addr, ASKED).await;
+    assert_eq!(fresh.status, 201, "{}", fresh.body);
+    let fresh = room_of(&fresh);
+    assert_ne!(fresh.desktop, room.desktop);
+    assert_ne!(fresh.phone, room.phone);
+}
+
+#[tokio::test]
+async fn a_malformed_room_request_is_refused() {
+    let addr = start(config()).await;
+    let padded = format!(r#"{{"room":"{ASKED}"{}}}"#, " ".repeat(8192));
+    let huge = format!(r#"{{"room":"{}"}}"#, "a".repeat(1 << 20));
+    let bodies: Vec<String> = [
+        // Not exactly 32 lowercase hex.
+        r#"{"room":"00112233445566778899aabbccddeef"}"#,
+        r#"{"room":"00112233445566778899aabbccddeeff0"}"#,
+        r#"{"room":"00112233445566778899AABBCCDDEEFF"}"#,
+        r#"{"room":"0011223344556677-899aabbccddeeff"}"#,
+        r#"{"room":"g0112233445566778899aabbccddeeff"}"#,
+        r#"{"room":""}"#,
+        r#"{"room":" 00112233445566778899aabbccddeeff"}"#,
+        r#"{"room":"3f2a9c1e-0b7d-4e55-9a7c-2d1f0e8b6a44"}"#,
+        // Not the one field, as a string.
+        r#"{"room":112233445566778899}"#,
+        r#"{"room":null}"#,
+        r#"{"room":["00112233445566778899aabbccddeeff"]}"#,
+        r#"{}"#,
+        r#"{"id":"00112233445566778899aabbccddeeff"}"#,
+        r#"{"room":"00112233445566778899aabbccddeeff","desktop_secret":"00"}"#,
+        r#"{"room":"00112233445566778899aabbccddeeff","room":"ffeeddccbbaa99887766554433221100"}"#,
+        // Not a JSON object.
+        r#"["00112233445566778899aabbccddeeff"]"#,
+        r#""00112233445566778899aabbccddeeff""#,
+        "00112233445566778899aabbccddeeff",
+        "null",
+        " ",
+        r#"{"room":"00112233445566778899aabbccddeeff""#,
+        "room=00112233445566778899aabbccddeeff",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain([padded, huge])
+    .collect();
+    for body in &bodies {
+        let shown: String = body.chars().take(80).collect();
+        let r = post_rooms(addr, body).await;
+        assert_eq!(r.status, 400, "{shown}");
+        assert!(!r.body.contains("secret"), "{shown}");
+    }
+
+    // None of them made a room or used the id up.
+    let mut nobody = open(addr, ASKED).await;
+    assert_eq!(next(&mut nobody).await, Got::Close(4404));
+    assert_eq!(request_room(addr, ASKED).await.status, 201);
+}
+
+#[tokio::test]
+async fn an_empty_body_still_gets_an_id_from_the_relay() {
+    let addr = start(config()).await;
+    let r = post_rooms(addr, "").await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let room = room_of(&r);
+    assert!(room.id.len() == 32 && room.id != ASKED, "{}", room.id);
+}
+
+#[tokio::test]
+async fn requested_rooms_count_toward_the_per_ip_cap() {
+    let addr = start(Config {
+        max_rooms_per_ip: 3,
+        ..config()
+    })
+    .await;
+    let ids = [
+        "00000000000000000000000000000001",
+        "00000000000000000000000000000002",
+        "00000000000000000000000000000003",
+    ];
+    let mut rooms = Vec::new();
+    for id in ids {
+        rooms.push(room_of(&request_room(addr, id).await));
+    }
+    for _ in 0..10 {
+        assert_eq!(request_room(addr, ASKED).await.status, 429);
+    }
+    assert_eq!(http(addr, "POST", "/rooms", "").await.status, 429);
+    // Over the cap is over the cap, whatever id is asked for: no word on which ids are live.
+    assert_eq!(request_room(addr, ids[0]).await.status, 429);
+
+    // A requested room that was used keeps its id, and so its slot, until it expires:
+    // otherwise one address could park used ids without limit.
+    let room = rooms.pop().unwrap();
+    let mut desk = join(addr, &room.id, "desktop", &room.desktop).await;
+    let mut phone = join(addr, &room.id, "phone", &room.phone).await;
+    phone.send(Message::text(PAYLOAD)).await.unwrap();
+    assert_eq!(next(&mut desk).await, Got::Text(PAYLOAD.into()));
+    assert_eq!(next(&mut desk).await, Got::Close(1000));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(request_room(addr, ASKED).await.status, 429);
+    assert_eq!(http(addr, "POST", "/rooms", "").await.status, 429);
+}
+
+#[tokio::test]
+async fn requested_rooms_count_toward_the_total_cap() {
+    let addr = start(Config {
+        max_rooms: 2,
+        max_rooms_per_ip: 100,
+        ..config()
+    })
+    .await;
+    assert_eq!(request_room(addr, ASKED).await.status, 201);
+    create_room(addr).await;
+    assert_eq!(
+        request_room(addr, "ffeeddccbbaa99887766554433221100")
+            .await
+            .status,
+        503
+    );
+    assert_eq!(http(addr, "POST", "/rooms", "").await.status, 503);
+}
+
+#[tokio::test]
+async fn a_requested_id_cannot_take_a_legacy_room() {
+    let addr = start(Config {
+        legacy_rooms: true,
+        ..config()
+    })
+    .await;
+    let mut desk = open(addr, ASKED).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(request_room(addr, ASKED).await.status, 409);
+
+    // The waiting legacy desktop still gets its answer.
+    let mut phone = open(addr, ASKED).await;
+    phone.send(Message::text(PAYLOAD)).await.unwrap();
+    assert_eq!(next(&mut desk).await, Got::Text(PAYLOAD.into()));
 }
 
 // The compatibility path: rooms named by the desktop, no secrets, for clients that predate
