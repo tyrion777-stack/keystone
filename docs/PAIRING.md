@@ -103,6 +103,33 @@ The same code can travel as a link, the way the app takes signed requests: the r
 base64url JSON in `request`, with `epk` (and `relaySecret` or `room`) beside it, in the fragment
 of the https App Link or the query of `keystone://sign`.
 
+#### The room on the relay
+
+The signed request's `channel` is the `pairing_id`, which S picked, and P answers only there:
+it opens `{relay}/{pairing_id}`. So the room must have that id. Before it shows the code, E
+asks the relay named in the signed request for exactly that room (`relay/src/lib.rs`):
+
+```text
+POST {relay's origin}/rooms      {"room":"<pairing_id>"}
+201  {"room":"<pairing_id>","desktop_secret":"<64 hex>","phone_secret":"<64 hex>","expires_in":<s>}
+```
+
+- The body is that one field and nothing else: exactly 32 lowercase hex, which a `pairing_id`
+  always is. Anything else is `400`.
+- The relay makes both secrets itself, fresh for this room. E keeps `desktop_secret`, joins
+  the room as the desktop, and puts `phone_secret` in the code as `relaySecret`.
+- An id that is live, or was asked for before and has not yet expired, is `409`: a pairing's
+  room is opened once. E treats `409` as a failed pairing and starts again from `pair/init`;
+  it never joins a room it did not open.
+- A room asked for by id stays on the relay until it expires, even after its answer is
+  delivered, and counts toward the relay's limits until then. By default that is 8 rooms per
+  address at a time, each for 5 minutes.
+
+Naming the room gives nothing away. Only S and E know the `pairing_id` before the room
+exists, so nobody else can ask for it first; whoever sees the code later finds the id taken,
+and the id without a secret opens nothing. The worst a holder of the `pairing_id` can do at
+the relay is make a pairing fail.
+
 ### 3. P claims
 
 P verifies the request (domain-separated form only), that it is a pair request and in time,
