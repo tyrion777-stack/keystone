@@ -7,7 +7,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { signBareChallengeLegacy, signMessage } from './crypto';
-import { contentToSign, parseQr, prepare } from './requests';
+import { contentToSign, parseQr, prepare, Refused } from './requests';
 import {
 	KeystoneCoreError,
 	SIGNATURE_KINDS,
@@ -239,13 +239,11 @@ describe('what the app signs', () => {
 
 	it('an old code gets its bare challenge signed with no kind, in the bytes it always had', async () => {
 		const challenge = 'ab'.repeat(32);
-		for (const code of [
-			{ type: 'ks_sign', challenge, origin: ORIGIN },
-			{ type: 'ks_add_device', challenge, origin: ORIGIN, relay: 'wss://relay.example.com', pairingId: '3f2a9c1e-0b7d-4e55' },
-		]) {
-			const toSign = await contentToSign(await prepare(parseQr(JSON.stringify(code)), {}, NOW), {}, NOW);
-			expect(toSign).toEqual({ kind: null, content: challenge });
-		}
+		const toSign = await contentToSign(await prepare(parseQr(JSON.stringify({ type: 'ks_sign', challenge, origin: ORIGIN })), {}, NOW), {}, NOW);
+		expect(toSign).toEqual({ kind: null, content: challenge });
+		// ks_add_device, the other old code, is no longer taken at all.
+		expect(() => parseQr(JSON.stringify({ type: 'ks_add_device', challenge, origin: ORIGIN, relay: 'wss://relay.example.com', pairingId: '3f2a9c1e-0b7d-4e55' })))
+			.toThrow(Refused);
 		// The old signer against the vector made before any of this existed.
 		const old = vectors('signed_message.json');
 		const legacy = old.cases.find((c: { name: string }) => c.name === 'ed25519_legacy');
