@@ -1,5 +1,9 @@
 # Keystone — Task List by Phase
 
+**Phase numbers.** The phases in this file (1 to 7) are the only phase numbers in the
+docs. Other docs refer to them: payments are Phase 7 everywhere. `docs/PLAN.md` counts
+its own *steps*, and `docs/HARDWARE_KEYS_PLAN.md` its own *stages*; neither is a phase.
+
 ---
 
 ## Phase 1 — Foundation ✓ DONE
@@ -24,6 +28,8 @@
 - [x] Follow records travel peer-to-peer and verify on receipt
 - [x] Bootstrap node live (address passed with `--bootstrap`, not compiled in)
 - [x] Internet-wide peer discovery working
+      (The code supports it. As of 2026-12-08 the running bootstrap node is not
+      reachable from the internet, and it predates relay support.)
 - [x] Published on crates.io (v0.2.0) and GitHub
 
 ---
@@ -38,14 +44,28 @@
 - [x] Follow records served by a node are tied to its real identity
 - [x] DHT revocation records
       (publish signed notice when a key is compromised — verifiers check before accepting)
-- [ ] Per-app subkeys — DEFERRED to Phase 5
-      Considered and deliberately pushed back. Subkeys fragment Joe's identity —
+- [ ] Per-app subkeys — OPEN owner decision D3 (see below)
+      This entry deferred them; SECURITY_AND_PRIVACY_PLAN.md ranks them priority 2.
+      The case first made for deferring: Subkeys fragment Joe's identity —
       his follow graph no longer travels automatically between platforms, which
       breaks the core promise ("enter the network once, be part of it everywhere").
       The privacy problem subkeys solve (platforms cross-correlating users) is
       real but better addressed through selective disclosure in Phase 5, not
       identity fragmentation. Subkeys remain the right answer for high-risk users
       (activists, whistleblowers) — not the default for Joe, Pete, or Maria.
+
+### D3 — Per-site keys or one key with per-site approval (OPEN, owner decision)
+
+Not decided. The docs disagree:
+
+- This file deferred per-app subkeys (identity fragmentation, above).
+- `SECURITY_AND_PRIVACY_PLAN.md` ranks per-app subkeys **priority 2** (linkability).
+- The 2026-12-08 audit (finding M3: every site gets the public key silently) argues
+  for doing something now.
+
+**Recommendation (not yet approved):** per-site *connect* approval now — a site gets
+the public key only after the user approves that site — and per-site subkeys later, as
+a ticket of their own. Until the owner decides, neither is scheduled as decided work.
 
 ---
 
@@ -89,11 +109,15 @@
       Bootstrap node acts as circuit relay server. Regular nodes request a reservation
       on startup. DCUtR attempts hole-punch to direct QUIC; falls back to relayed traffic.
 - [ ] Session keys (forward secrecy — past messages safe if key leaks later)
-- [x] Content encryption (X25519 — signing proves authenticity, encryption proves privacy)
-      Envelope encryption: random content key per file, wrapped per-recipient via
-      ephemeral X25519 ECDH + HKDF-SHA256 + AES-256-GCM. Each Identity now carries
-      an X25519 keypair. Encrypted blobs stored and transferred identically to
-      unencrypted content. Old key files load cleanly (X25519 derived from Ed25519 seed).
+- [ ] Content encryption in transfers (X25519 — signing proves authenticity, encryption proves privacy)
+      The library is done: `core/src/encryption.rs` (`encrypt_for`, `decrypt`) does
+      envelope encryption — random content key per file, wrapped per-recipient via
+      ephemeral X25519 ECDH + HKDF-SHA256 + AES-256-GCM — with unit tests. Each
+      Identity carries an X25519 keypair; old key files load cleanly (X25519 derived
+      from the Ed25519 seed).
+      **Not wired in:** nothing outside `encryption.rs` calls it. The content store,
+      the chunk protocol and `node` send and store plaintext, and the X25519 key is not
+      in the DHT records. See `RELAY_AND_ENCRYPTION_PLAN.md` Part 2.
 - [ ] Key rotation protocol (migrate to new keypair if compromised)
 - [ ] Cross-device sync (encrypted key blob via QR code or P2P)
 - [ ] WebAuthn / hardware binding (key lives in device secure enclave)
@@ -110,13 +134,17 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
 - [x] Key vault — PBKDF2-SHA256 + AES-256-GCM in `chrome.storage.local`
 - [x] Session unlock — seed cached in `chrome.storage.session` for 30 min
 - [x] `window.keystone.getPublicKey()` — returns pubkey hex or null if uninstalled
-- [x] `window.keystone.sign(challenge)` — returns `{ signature, pubkey }`
-      Signing mirrors keystone-core exactly: Blake3(challenge) → hex → Ed25519(hex)
-- [x] Approval popup — shows requesting origin + challenge, password prompt,
-      approve/deny. Wrong password shows inline error, does not close.
+- [x] `window.keystone.signIn(challenge)` — signs text the extension builds, naming the
+      page's real origin and the challenge; returns a `SignedMessage`. There is no
+      `sign()`: the extension never signs text a page chose.
+- [x] `window.keystone.approve(request)` — answers a service's signed request for this
+      page's own origin, from the key the site pinned.
+- [x] Approval popup — every request opens it; shows requesting origin + challenge,
+      password prompt when locked, approve/deny. Wrong password shows inline error,
+      does not close.
 - [x] Popup UI — setup flow (import existing key hex or generate new),
       backup prompt for generated keys, lock/unlock, pubkey display with copy.
-- [ ] Icons (16/48/128px)
+- [x] Icons (16/48/128px)
 - [ ] Import from .keystone file (Argon2id compat) — Layer 3
 - [ ] Cross-device sync via QR export/import — Layer 3
 
@@ -163,4 +191,4 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
 | Bootstrap node | Live (address in config, not in the code) |
 | Peer ID | 12D3KooWCruYnFTDrFoNPtHpaGPcWm4NvfzjyS7uVqWCBimievS2 |
 | crates.io | keystone-core v0.2.0 |
-| GitHub | github.com/tyrion777-stack/keystone-core |
+| GitHub | github.com/tyrion777-stack/keystone (the crate inside it is `keystone-core`) |
