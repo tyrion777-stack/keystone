@@ -28,7 +28,7 @@ test.beforeAll(async () => {
     r.setHeader('content-type', 'text/html');
     r.end('<!doctype html><title>some site</title><input id="field">');
   });
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>(r => server.listen(0, 'localhost', r));
   origin = `http://localhost:${(server.address() as AddressInfo).port}`;
 
   context = await chromium.launchPersistentContext('', {
@@ -51,7 +51,12 @@ test.beforeAll(async () => {
 
   site = await context.newPage();
   await site.goto(`${origin}/`);
-  await site.waitForFunction(() => (window as any).keystone?.isInstalled);
+  try {
+    await site.waitForFunction(() => (window as any).keystone?.isInstalled, null, { timeout: 15_000 });
+  } catch (e) {
+    console.log('site never got window.keystone:', site.url(), await site.content().catch(() => '?'));
+    throw e;
+  }
 });
 
 test.afterAll(async () => {
@@ -74,7 +79,13 @@ async function askSignIn(): Promise<{ w: Page; shownAt: number; challenge: strin
       (e: Error) => { w.__outcome = { done: true, error: e.message }; },
     );
   }, challenge);
-  const w = await opened;
+  // If the extension refuses the sign-in, no window opens: fail now, saying why.
+  let settled = false;
+  const refused = site.waitForFunction(() => (window as any).__outcome.done, null, { timeout: 0 })
+    .then(() => site.evaluate(() => (window as any).__outcome), () => null)
+    .then(o => { if (!settled) throw new Error(`no approval window: ${JSON.stringify(o)}`); });
+  const w = await Promise.race([opened, refused as Promise<never>]);
+  settled = true;
   await w.waitForSelector('#content:not([hidden])');
   const shownAt = Date.now();
   return { w, shownAt, challenge, outcome: () => site.evaluate(() => (window as any).__outcome) };
