@@ -22,6 +22,10 @@ const P256_PREFIX: &str = "p256:";
 const ED25519_PREFIX: &str = "ed25519:";
 const P256_COMPRESSED_LEN: usize = 33;
 
+/// The first bytes of what a key fingerprint hashes.
+pub const FINGERPRINT_DOMAIN: &str = "keystone/v1/key-fingerprint";
+const FINGERPRINT_BYTES: usize = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Algorithm {
     Ed25519,
@@ -111,6 +115,37 @@ impl PublicKey {
             }
         }
     }
+}
+
+/// The short form of a key that a person compares by eye, on two screens:
+///
+/// ```text
+/// f           = blake3("keystone/v1/key-fingerprint" || 0x00 || utf8(wire(key)))
+/// fingerprint = lowercase_hex(f[0..10]), in 5 groups of 4 joined by single spaces
+/// ```
+///
+/// for example `2563 cb3f 89f7 31be 4116`. `wire(key)` is `PublicKey::to_wire`, the one wire
+/// spelling of the key, so the fingerprint belongs to the key and not to how it was typed, and
+/// keys of different algorithms never share a preimage.
+///
+/// It is 80 bits: enough to tell keys apart at a glance, not a replacement for the key. Pin
+/// and compare whole keys; show the fingerprint.
+pub fn key_fingerprint(key: &PublicKey) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(FINGERPRINT_DOMAIN.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(key.to_wire().as_bytes());
+    let hash = hasher.finalize();
+    let head: Vec<u8> = hash
+        .as_bytes()
+        .iter()
+        .copied()
+        .take(FINGERPRINT_BYTES)
+        .collect();
+    head.chunks(2)
+        .map(hex::encode)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl fmt::Display for PublicKey {

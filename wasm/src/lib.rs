@@ -11,8 +11,8 @@
 //! the signature it checked.
 
 use keystone_core::{
-    KeystoneError, Legacy, ServiceRequest, SignatureKind, SignedMessage, sign_in_content,
-    verify_approval, verify_sign_in,
+    KeystoneError, Legacy, PublicKey, ServiceRequest, SignatureKind, SignedMessage,
+    key_fingerprint, sign_in_content, verify_approval, verify_sign_in,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +39,8 @@ impl From<LegacyArg> for Legacy {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
     /// Check a service's signed request at `now` (Unix seconds). Also returns the text the
-    /// person signs to approve it.
+    /// person signs to approve it. `request` in the answer carries `relay` and `channel` when
+    /// the service signed them, and neither key when it did not.
     VerifyRequest {
         signed: SignedMessage,
         now: u64,
@@ -72,6 +73,8 @@ enum Call {
         #[serde(default)]
         legacy: LegacyArg,
     },
+    /// The fingerprint of a public key given in wire form: what a person compares by eye.
+    KeyFingerprint { key: String },
 }
 
 /// Answer one call. Never panics: a bad call is an error answer.
@@ -139,6 +142,9 @@ fn run(call: Call) -> Result<Value, KeystoneError> {
             let kind = SignatureKind::from_name(&kind)
                 .ok_or_else(|| KeystoneError::Request(format!("unknown kind {kind:?}")))?;
             json!({ "form": form(&signed, kind, legacy)? })
+        }
+        Call::KeyFingerprint { key } => {
+            json!({ "fingerprint": key_fingerprint(&PublicKey::from_wire(&key)?) })
         }
     })
 }
