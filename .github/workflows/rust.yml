@@ -37,6 +37,12 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features
 
+      # Nodes talking to each other on loopback (core/tests/network.rs). The step above has
+      # already run them; this one holds them to their time limit.
+      - name: Network scenarios, within 3 minutes
+        timeout-minutes: 3
+        run: cargo test -p keystone-core --test network
+
       # Services verifying passkeys and requests build without the P2P stack.
       - name: Test without networking
         run: cargo test -p keystone-core --no-default-features

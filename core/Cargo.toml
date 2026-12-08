@@ -54,3 +54,8 @@ required-features = ["network"]
 [[bin]]
 name = "peer"
 required-features = ["network"]
+
+# Nodes talking to each other on loopback, in one process. See tests/harness/mod.rs.
+[[test]]
+name = "network"
+required-features = ["network"]
