@@ -109,10 +109,10 @@ async function loadCore() {
   check(!(await shown(w1, '#ap-pw-block')), 'unlocked: no password asked');
   await w1.click('#approve-btn');
   const signIn = await signing;
-  const here = core({ op: 'verify_sign_in', signed: signIn, origin: ORIGIN, challenge, legacy: 'reject' });
+  const here = core({ op: 'verify_sign_in', signed: signIn, origin: ORIGIN, challenge, now: now(), legacy: 'reject' });
   check(here.ok && here.person === pubkey && here.form === 'domain', 'core accepts the sign-in on this site, signed as a sign-in');
   check(!core({ op: 'verify_as', signed: signIn, kind: 'approval' }).ok, 'the sign-in does not pass as an approval');
-  check(!core({ op: 'verify_sign_in', signed: signIn, origin: 'https://bank.example.com', challenge }).ok, 'core refuses the same sign-in at another site');
+  check(!core({ op: 'verify_sign_in', signed: signIn, origin: 'https://bank.example.com', challenge, now: now() }).ok, 'core refuses the same sign-in at another site');
 
   // 3. A request for another site is refused before any window.
   const elsewhere = await tryCall('approve', request({ origin: 'https://bank.example.com' }));
@@ -167,7 +167,7 @@ async function loadCore() {
   await w6.type('#ap-pw', 'correct horse');
   await armed(w6);
   await w6.click('#approve-btn');
-  check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2, legacy: 'reject' }).ok, 'locked sign-in verifies');
+  check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2, now: now(), legacy: 'reject' }).ok, 'locked sign-in verifies');
 
   // 8. The third-party script on the page saw no signed result: nothing at all on the bus.
   const seen = await page.evaluate(() => window.__seen);

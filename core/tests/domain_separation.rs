@@ -226,10 +226,14 @@ fn legacy_signature_needs_accept() {
 
     // The same through each verifier that names a kind.
     let challenge = "ab".repeat(32);
+    // Version 1 content: the only sign-in that was ever signed in the old form.
+    let v1 = format!(
+        r#"{{"kind":"keystone.signin","v":1,"origin":"{ORIGIN}","challenge":"{challenge}"}}"#
+    );
     #[allow(deprecated)]
-    let sign_in = id.sign(&sign_in_content(ORIGIN, &challenge).unwrap());
-    assert!(verify_sign_in(&sign_in, ORIGIN, &challenge, Legacy::Accept).is_ok());
-    assert!(verify_sign_in(&sign_in, ORIGIN, &challenge, Legacy::Reject).is_err());
+    let sign_in = id.sign(&v1);
+    assert!(verify_sign_in(&sign_in, ORIGIN, &challenge, NOW, Legacy::Accept).is_ok());
+    assert!(verify_sign_in(&sign_in, ORIGIN, &challenge, NOW, Legacy::Reject).is_err());
 
     #[allow(deprecated)]
     let issued = id.sign(&serde_json::to_string(&request()).unwrap());
@@ -285,7 +289,7 @@ fn approval_signed_under_another_kind_is_rejected() {
     // A request is not taken under another kind either, nor is a sign-in.
     let request_text = serde_json::to_string(&request()).unwrap();
     let challenge = "ab".repeat(32);
-    let sign_in_text = sign_in_content(ORIGIN, &challenge).unwrap();
+    let sign_in_text = sign_in_content(ORIGIN, &challenge, NOW).unwrap();
     for kind in SignatureKind::ALL {
         for legacy in BOTH {
             assert_eq!(
@@ -295,7 +299,7 @@ fn approval_signed_under_another_kind_is_rejected() {
             );
             let signed = person.sign_as(kind, &sign_in_text);
             assert_eq!(
-                verify_sign_in(&signed, ORIGIN, &challenge, legacy).is_ok(),
+                verify_sign_in(&signed, ORIGIN, &challenge, NOW, legacy).is_ok(),
                 kind == SignatureKind::SignIn,
                 "sign-in signed as {kind}"
             );
@@ -430,12 +434,12 @@ fn old_vector_files_pass_with_accept_and_fail_with_reject() {
         let origin = case["expected_origin"].as_str().unwrap();
         let challenge = case["expected_challenge"].as_str().unwrap();
         assert_eq!(
-            verify_sign_in(&signed, origin, challenge, Legacy::Accept).is_ok(),
+            verify_sign_in(&signed, origin, challenge, NOW, Legacy::Accept).is_ok(),
             case["valid"].as_bool().unwrap(),
             "{name}"
         );
         assert!(
-            verify_sign_in(&signed, origin, challenge, Legacy::Reject).is_err(),
+            verify_sign_in(&signed, origin, challenge, NOW, Legacy::Reject).is_err(),
             "{name}"
         );
     }
@@ -463,16 +467,27 @@ fn sign_in_domain_vectors() {
     assert!(cases.len() >= 22);
     for case in cases {
         let name = case["name"].as_str().unwrap();
-        for (legacy, field) in [(Legacy::Accept, "valid"), (Legacy::Reject, "valid_reject")] {
+        // Every case in this file is version 1 content, which has no time. Since version 2 it
+        // is taken only under Accept, so `valid_reject`, which the file still carries, no
+        // longer describes Reject: nothing here passes it. What Reject takes is in
+        // sign_in_v2.json.
+        assert!(
+            case["signed"]["content"]
+                .as_str()
+                .is_some_and(|c| !c.contains("\"iat\""))
+        );
+        let valid = case["valid"].as_bool().unwrap();
+        for (legacy, expected) in [(Legacy::Accept, valid), (Legacy::Reject, false)] {
             let result = verify_sign_in(
                 &msg(&case["signed"]),
                 case["expected_origin"].as_str().unwrap(),
                 case["expected_challenge"].as_str().unwrap(),
+                NOW,
                 legacy,
             );
             assert_eq!(
                 result.is_ok(),
-                case[field].as_bool().unwrap(),
+                expected,
                 "{name} with {legacy:?}: {result:?}"
             );
         }

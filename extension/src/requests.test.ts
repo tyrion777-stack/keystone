@@ -36,7 +36,7 @@ describe('prepareSignIn', () => {
     const { kind, content } = await contentToSign(p, {});
     expect(kind).toBe('signin');
     const signed = signMessage(person, kind, content);
-    expect(await verifySignIn(signed, ORIGIN, challenge, 'reject')).toBe(keyOf(person));
+    expect(await verifySignIn(signed, ORIGIN, challenge, undefined, 'reject')).toBe(keyOf(person));
     await expect(verifySignIn(signed, 'https://other.example.com', challenge)).rejects.toThrow();
   });
 

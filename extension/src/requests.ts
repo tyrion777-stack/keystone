@@ -2,8 +2,9 @@
 // WebAssembly), before any window opens.
 //
 // A page gets exactly two things signed, both built here and never taken from the page:
-//   - sign-in: {kind:'keystone.signin', origin, challenge}, with the origin Chrome reports for
-//     the page, so the signature is no good on any other site (core/src/sign_in.rs).
+//   - sign-in: {kind:'keystone.signin', origin, challenge, iat}, with the origin Chrome reports
+//     for the page, so the signature is no good on any other site, and iat, the time the
+//     person approved, so it is no good for long (core/src/sign_in.rs).
 //   - approval: the answer to a service's signed request (core/src/request.rs), only when the
 //     request is valid, is for this page's own origin, and is signed by the key this site used
 //     before (pinned on first use).
@@ -12,6 +13,7 @@
 
 import {
   KeystoneCoreError,
+  nowSeconds,
   signInContent,
   verifyRequest,
   type Purpose,
@@ -30,7 +32,8 @@ export interface Pin {
 export type Pins = Record<string, Pin>;
 
 export type Pending =
-  | { kind: 'sign-in'; origin: string; challenge: string; content: string }
+  // A waiting sign-in holds no signed text: it is built, with its time, when the person approves.
+  | { kind: 'sign-in'; origin: string; challenge: string }
   | {
       kind: 'approve';
       origin: string;
@@ -63,14 +66,19 @@ export function pageSignedMessage(value: unknown): SignedMessage {
 
 export async function prepareSignIn(challenge: unknown, origin: string): Promise<Pending> {
   if (!isSignInChallenge(challenge)) throw new Refused('Keystone signs sign-in challenges only');
-  let content: string;
+  // Built here only so core checks the origin before any window opens. The text that gets
+  // signed is built in contentToSign, when the person approves, and carries that time.
+  await signInText(origin, challenge, nowSeconds());
+  return { kind: 'sign-in', origin, challenge };
+}
+
+async function signInText(origin: string, challenge: string, iat: number): Promise<string> {
   try {
-    content = await signInContent(origin, challenge);
+    return await signInContent(origin, challenge, iat);
   } catch (e) {
     if (e instanceof KeystoneCoreError) throw new Refused('Keystone signs in on https sites only');
     throw e;
   }
-  return { kind: 'sign-in', origin, challenge, content };
 }
 
 export async function prepareApproval(
@@ -116,12 +124,17 @@ export interface ToSign {
 }
 
 /**
- * The text to sign once the person approves, and the kind to sign it as. An approval is
- * checked again here, at the moment of signing: the request may have expired, or this site's
- * key been pinned, since the window opened.
+ * The text to sign once the person approves, and the kind to sign it as. A sign-in is built
+ * here, so the time it carries (iat) is the time of signing, however long the window stood
+ * open. An approval is checked again here, at the moment of signing: the request may have
+ * expired, or this site's key been pinned, since the window opened.
  */
 export async function contentToSign(p: Pending, pins: Pins, now?: number): Promise<ToSign> {
-  if (p.kind === 'sign-in') return { kind: 'signin', content: p.content };
+  if (p.kind === 'sign-in') {
+    // The challenge comes back out of storage: check it again, as when the page first asked.
+    if (!isSignInChallenge(p.challenge)) throw new Refused('Keystone signs sign-in challenges only');
+    return { kind: 'signin', content: await signInText(p.origin, p.challenge, now ?? nowSeconds()) };
+  }
   if (p.kind === 'blocked') throw new Refused('This site’s key changed; nothing was signed');
   const again = await prepareApproval(p.signed, p.origin, pins, now);
   if (again.kind !== 'approve') throw new Refused('This site’s key changed; nothing was signed');

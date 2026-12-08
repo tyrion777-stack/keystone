@@ -97,8 +97,9 @@
     },
 
     // Sign in on this site. `challenge` is the service's single-use challenge: 16 to 64 bytes
-    // of lowercase hex. The result is a SignedMessage naming this site; the service checks it
-    // with keystone_core::verify_sign_in(signed, its origin, the challenge).
+    // of lowercase hex. The result is a SignedMessage naming this site and the time it
+    // was signed; the service checks it with
+    // keystone_core::verify_sign_in(signed, its origin, the challenge, its clock, legacy).
     async signIn(challenge: string): Promise<SignedMessage> {
       return signedFrom(await send('SIGN_IN', { challenge }));
     },

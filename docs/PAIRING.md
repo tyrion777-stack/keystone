@@ -53,8 +53,8 @@ E                               S                         R                P
 
 ### 0. E signs in
 
-E gets a challenge and signs `sign_in_content(origin, challenge)` as kind `signin`. S runs
-`verify_sign_in(…, Legacy::Reject)`. The key that signed in is the pairing's **init key**.
+E gets a challenge and signs `sign_in_content(origin, challenge, iat)` as kind `signin`. S runs
+`verify_sign_in(…, now, Legacy::Reject)`, which takes only a sign-in that carries its time. The key that signed in is the pairing's **init key**.
 
 ### 1. S opens the pairing
 

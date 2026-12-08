@@ -152,6 +152,10 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
       request from a different key is blocked, with nothing to approve (app and extension)
 - [x] Sign-in from a browser names the site (`core/src/sign_in.rs`, extension `signIn`), so a
       signature made on one site is useless at another
+- [x] A sign-in carries the time it was signed (`iat`, content version 2), set when the person
+      approves; a service refuses one more than 300 seconds old or dated more than 60 seconds
+      ahead. Version 1, with no time, is taken only under `Legacy::Accept` and goes with it.
+      Vectors in `test-vectors/sign_in_v2.json`
 - [ ] Services remember used nonces and accept each once (each service's own code; documented)
 
 ## Stage 4 — Relay

@@ -183,22 +183,43 @@ export async function verifyRequest(
   };
 }
 
-/** The text to sign to sign in at `origin` with `challenge`. Throws if either is malformed. */
-export async function signInContent(origin: string, challenge: string): Promise<string> {
-  return (await call({ op: 'sign_in_content', origin, challenge }))['content'] as string;
+/**
+ * The text to sign to sign in at `origin` with `challenge`. `iat` is the time of signing, in
+ * Unix seconds: the clock when the person approves, not when the page asked. Throws if any of
+ * the three is malformed.
+ */
+export async function signInContent(origin: string, challenge: string, iat: number): Promise<string> {
+  return (await call({ op: 'sign_in_content', origin, challenge, iat: wholeSeconds(iat) }))['content'] as string;
 }
 
 /**
- * A service's check of a sign-in. Returns the person's key, wire form. To learn which form the
- * signature was in, ask `verifyAs(signed, 'signin')`.
+ * A service's check of a sign-in, at `now` (Unix seconds). It must have been signed no more
+ * than 300 seconds before `now` and be dated no more than 60 seconds after it. Returns the
+ * person's key, wire form. To learn which form the signature was in, ask
+ * `verifyAs(signed, 'signin')`.
+ *
+ * A sign-in whose content carries no time (version 1) passes only with `legacy` 'accept'.
  */
 export async function verifySignIn(
   signed: SignedMessage,
   origin: string,
   challenge: string,
+  now = nowSeconds(),
   legacy: Legacy = 'accept',
 ): Promise<string> {
-  return (await call({ op: 'verify_sign_in', signed, origin, challenge, legacy }))['person'] as string;
+  const a = await call({ op: 'verify_sign_in', signed, origin, challenge, now: wholeSeconds(now), legacy });
+  return a['person'] as string;
+}
+
+/**
+ * A time as core takes it: a whole number of seconds that JSON carries exactly. Anything else
+ * is refused here, before JSON.stringify can turn it into `null`.
+ */
+function wholeSeconds(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new KeystoneCoreError('a time must be a whole number of Unix seconds');
+  }
+  return value;
 }
 
 /**
