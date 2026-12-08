@@ -33,7 +33,19 @@ describe('manifestFor', () => {
     const scripts = (mode: string) =>
       (manifestFor(mode).content_scripts ?? []).map(cs => ({ js: cs.js, world: cs.world, run_at: cs.run_at }));
     expect(scripts('development')).toEqual(scripts('production'));
-    expect(scripts('production').map(s => s.js)).toEqual([['src/inject.ts'], ['src/content.ts']]);
+    expect(scripts('production').map(s => s.js)).toEqual([['src/content.ts'], ['src/inject.ts']]);
+  });
+
+  // content.ts must be listening before inject.ts posts its one hello (src/page-channel.test.ts).
+  // Chrome runs document_start scripts in manifest order, and crxjs keeps that order in
+  // dist/manifest.json.
+  it('content.ts (isolated world) is listed before inject.ts (page world), both at document_start', () => {
+    for (const mode of ['production', 'development']) {
+      const [first, second] = manifestFor(mode).content_scripts ?? [];
+      expect(first).toMatchObject({ js: ['src/content.ts'], run_at: 'document_start' });
+      expect(first.world ?? 'ISOLATED').toBe('ISOLATED');
+      expect(second).toMatchObject({ js: ['src/inject.ts'], world: 'MAIN', run_at: 'document_start' });
+    }
   });
 
   it('declares no web_accessible_resources', () => {
