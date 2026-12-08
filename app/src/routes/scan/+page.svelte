@@ -30,6 +30,11 @@
 	let returnUrl   = $state('');
 	let fingerprint = $state('');
 	let showFullKey = $state(false);
+	// A pairing: this phone's own key fingerprint, the person's OK for a changed relay, and the
+	// code to show once the claim is delivered.
+	let ownFingerprint = $state('');
+	let relayOk     = $state(false);
+	let pairCode    = $state('');
 	let nowSec      = $state(Math.floor(Date.now() / 1000));
 	// The `return` parameter of the link that opened this screen, unchecked until shown.
 	let rawReturn: string | null = null;
@@ -54,8 +59,13 @@
 			returnUrl = returnFor(p, rawReturn) ?? '';
 			fingerprint = '';
 			showFullKey = false;
-			if (p.kind === 'approve' || p.kind === 'blocked') {
+			relayOk = false;
+			pairCode = '';
+			if (p.kind === 'approve' || p.kind === 'blocked' || p.kind === 'pair') {
 				fingerprint = await keyFingerprint(p.serviceKey).catch(() => '');
+			}
+			if (p.kind === 'pair' && session.pubkey) {
+				ownFingerprint = await keyFingerprint(session.pubkey).catch(() => '');
 			}
 		} catch (e) {
 			error = refusal(e);
@@ -145,7 +155,9 @@
 
 		let answer;
 		try {
-			answer = await signApproved(p, session.seed, loadPins());
+			// A changed relay is signed for only when the person ticked that they accept it.
+			const acceptRelay = p.kind === 'pair' && p.relayChanged && relayOk ? p.relay : undefined;
+			answer = await signApproved(p, session.seed, loadPins(), undefined, undefined, { acceptRelay });
 		} catch (e) {
 			error = refusal(e);
 			return;
@@ -159,6 +171,11 @@
 			relayError = '';
 			try {
 				await sendAnswer(answer.target, answer.message);
+				// The code means something only once the claim reached the other device's relay.
+				if (answer.pair) {
+					pairCode = answer.pair.code;
+					ownFingerprint = answer.pair.fingerprint;
+				}
 			} catch (e) {
 				relayError = e instanceof Error ? e.message : 'Relay failed';
 			} finally {
@@ -184,7 +201,7 @@
 	}
 
 	function shownOrigin(p: Pending): string {
-		return p.kind === 'approve' || p.kind === 'blocked' ? p.origin : p.claimedOrigin;
+		return p.kind === 'legacy-sign' ? p.claimedOrigin : p.origin;
 	}
 
 	/**
@@ -250,9 +267,14 @@
 					<p class="hint" style="margin-top:8px">Copy signature manually:</p>
 					<textarea readonly rows="4">{signature}</textarea>
 				{/if}
-			{:else if pending.kind === 'add-device'}
-				<p class="label">Device linked</p>
-				<p class="hint">Your phone is now registered on {pending.claimedOrigin}.</p>
+			{:else if pending.kind === 'pair'}
+				{@const left = pending.expiresAt - nowSec}
+				<p class="label">Pairing code</p>
+				<p class="pair-code" aria-label="Pairing code">{pairCode.slice(0, 3)} {pairCode.slice(3)}</p>
+				<p class="hint left">Type this code on your other device.</p>
+				<p class="key">This phone's key {ownFingerprint}</p>
+				<p class="hint left">Your other device shows the key it is adding: it must be this one.</p>
+				<p class="expiry" class:expired={left <= 0}>{countdown(left)}</p>
 			{:else if pending.relay}
 				<p class="label">Signed and sent</p>
 			{:else}
@@ -261,10 +283,12 @@
 				<textarea readonly rows="4">{signature}</textarea>
 			{/if}
 		</div>
-		<button onclick={() => {
-			if (returnUrl) window.open(returnUrl, '_system');
-			else goto('/home');
-		}}>Done</button>
+		{#if !relaying}
+			<button onclick={() => {
+				if (returnUrl) window.open(returnUrl, '_system');
+				else goto('/home');
+			}}>Done</button>
+		{/if}
 
 	{:else if pending}
 		<div class="card">
@@ -287,14 +311,41 @@
 					{#if showFullKey}<span class="key">{pending.serviceKey}</span>{/if}
 				</button>
 				<p class="expiry" class:expired={left <= 0}>{countdown(left)}</p>
+			{:else if pending.kind === 'pair'}
+				{@const o = originParts(pending.origin)}
+				{@const left = pending.expiresAt - nowSec}
+				<p class="label">Pair this phone</p>
+				<p class="hint left">Add this phone to your account on</p>
+				<p class="origin">{o.head}<strong class="site-name">{o.site}</strong>{o.tail}</p>
+				<p class="site">calls itself “{pending.service}”</p>
+				{#if pending.pinnedSince === null}
+					<p class="hint left">✓ Signed by this service. First time Keystone sees it: only approve if you just asked {pending.origin} to add a device. Its key and relay will be remembered.</p>
+				{:else}
+					<p class="hint left verified">✓ Signed by this service, with the same key since {date(pending.pinnedSince)}.</p>
+				{/if}
+				{#if pending.relayChanged}
+					<div class="relay-change">
+						<p class="hint left">This service now uses a different relay to reach your other device.</p>
+						<p class="key">Before: {pending.pinnedRelay}</p>
+						<p class="key">Now: {pending.relay}</p>
+						<label class="hint left"><input type="checkbox" bind:checked={relayOk} /> I expected this change: use the new relay</label>
+					</div>
+				{/if}
+				<button class="key-button" onclick={() => showFullKey = !showFullKey}>
+					Service key {fingerprint || '…'}
+					{#if showFullKey}<span class="key">{pending.serviceKey}</span>{/if}
+				</button>
+				<p class="key">This phone's key {ownFingerprint || '…'}</p>
+				<p class="expiry" class:expired={left <= 0}>{countdown(left)}</p>
 			{:else}
 				<p class="label">Older, unverified kind of code</p>
-				<p class="hint left">{pending.kind === 'add-device' ? 'Add this device to' : 'Sign in at'}</p>
+				<p class="hint left">Sign in at</p>
 				<p class="origin">{pending.claimedOrigin}</p>
 				<p class="hint left">This older kind of code doesn't prove who made it. Only approve if you just asked to sign in there yourself.</p>
 			{/if}
 		</div>
-		<button onclick={approve} disabled={pending.kind === 'approve' && pending.expiresAt - nowSec <= 0}>Approve</button>
+		<button onclick={approve} disabled={((pending.kind === 'approve' || pending.kind === 'pair') && pending.expiresAt - nowSec <= 0)
+			|| (pending.kind === 'pair' && pending.relayChanged && !relayOk)}>Approve</button>
 		<button class="outline" onclick={deny}>Deny</button>
 
 	{:else if scanning}
@@ -345,6 +396,8 @@
 	.verified { color: #4ade80; }
 	.site-name { font-size: 20px; color: #fff; }
 	.expiry { font-size: 12px; color: #8888aa; }
+	.pair-code { font-family: monospace; font-size: 40px; font-weight: 700; letter-spacing: 6px; color: #fff; text-align: center; }
+	.relay-change { border: 1px solid #7f1d1d; border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 	.expiry.expired { color: #ef4444; }
 	button.key-button {
 		background: #0d0d1f; border: 1px solid #2a2a50; color: #8888aa; text-align: left;

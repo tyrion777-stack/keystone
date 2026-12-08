@@ -128,6 +128,10 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 - [x] A request can carry where its answer goes, inside the signature: `relay` and `channel`,
       both or neither (`ServiceRequest::with_reply`). The app still has to stop taking them from
       outside the signed request
+- [x] A request can open a pairing: purpose `pair`, with a `pairing_id`, a 32-byte nonce, a
+      reply on the pairing's own channel, and at most 120 seconds to live. It cannot be
+      approved; the new device answers it with a pair claim (`core/src/pair.rs`,
+      [`PAIRING.md`](PAIRING.md))
 - [x] The approval signs the request's hash, the service's key and the purpose, so it cannot be
       replayed for another request, another service or another purpose (`verify_approval`)
 - [x] A passkey can approve a request: its challenge is `passkey_challenge(approval,
@@ -180,7 +184,13 @@ The centre of the design above.
 - [ ] Verifiers follow the chain: a message signed by a device key, plus a valid certificate
       from the root, is a message from the root
 - [ ] An identity's device list: the current set of certificates, signed by the root
-- [ ] Adding a device stays the existing `ks_add_device` flow, now issuing a certificate
+- [x] Adding a device, in core: the pairing protocol of [`PAIRING.md`](PAIRING.md) replaces the
+      `ks_add_device` flow, in which a photo of the QR code was enough to add a key. The
+      reference is in `core/src/pair.rs` (`PairingSession`, claims, the code, the sealed
+      envelope) and in the WebAssembly interface
+- [x] The app pairs by `PAIRING.md` as the new device (`ks_pair`) and refuses `ks_add_device`
+- [ ] The extension pairs by `PAIRING.md` as the existing device and drops `ks_add_device`
+- [ ] Pairing issues a device certificate
 - [ ] Adopting a passkey: a passkey-only identity (stage 2) gains a root, and the service's
       link moves from the passkey to the root in one signed step
 - [ ] Revoking a device: the root signs it out, using the DHT revocation records (Phase 3); the

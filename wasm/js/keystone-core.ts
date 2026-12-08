@@ -12,7 +12,11 @@ export interface SignedMessage {
   signature: string;
 }
 
-export type Purpose = 'link' | 'check-in' | 'sign';
+/**
+ * What a request asks for. A 'pair' request (docs/PAIRING.md) is never approved: the new
+ * device answers it with a pair claim.
+ */
+export type Purpose = 'link' | 'check-in' | 'sign' | 'pair';
 
 /**
  * What a signature is for. It is part of the signed bytes, so a signature made for one kind
@@ -90,6 +94,11 @@ export interface ServiceRequest {
   relay?: string;
   /** The channel on `relay`: 8 to 128 of A-Z a-z 0-9 _ -. */
   channel?: string;
+  /**
+   * The pairing a 'pair' request opens: 16 bytes of lowercase hex. Present exactly when
+   * `purpose` is 'pair', and then `channel` is the same string.
+   */
+  pairing_id?: string;
 }
 
 export interface VerifiedRequest {
@@ -97,8 +106,11 @@ export interface VerifiedRequest {
   serviceKey: string;
   request: ServiceRequest;
   hash: string;
-  /** What the person signs, as kind 'approval', to approve this request. */
-  approvalContent: string;
+  /**
+   * What the person signs, as kind 'approval', to approve this request. `null` for a 'pair'
+   * request, which cannot be approved.
+   */
+  approvalContent: string | null;
   /** The form the request's own signature was in. */
   form: SignatureForm;
 }
@@ -166,7 +178,7 @@ export async function verifyRequest(
     serviceKey: a['service_key'] as string,
     request: a['request'] as ServiceRequest,
     hash: a['hash'] as string,
-    approvalContent: a['approval_content'] as string,
+    approvalContent: (a['approval_content'] as string | undefined) ?? null,
     form: a['form'] as SignatureForm,
   };
 }
@@ -234,4 +246,240 @@ export async function verifyAs(
 export async function keyFingerprint(wireKey: string): Promise<string> {
   if (typeof wireKey !== 'string') throw new KeystoneCoreError('key must be a string');
   return (await call({ op: 'key_fingerprint', key: wireKey }))['fingerprint'] as string;
+}
+
+// --- Pairing a new device (docs/PAIRING.md) -------------------------------------------------
+//
+// Pairing takes signatures in the domain-separated form only: none of these has a `legacy`.
+// WebAssembly has no randomness of its own, so each function that needs random bytes takes
+// them from the caller. Draw them from crypto.getRandomValues, fresh for every call.
+
+const HEX = '0123456789abcdef';
+
+function toHex(bytes: Uint8Array, length: number, what: string): string {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== length) {
+    throw new KeystoneCoreError(`${what} must be exactly ${length} bytes`);
+  }
+  let out = '';
+  for (const b of bytes) out += HEX[b >> 4]! + HEX[b & 15]!;
+  return out;
+}
+
+/** A claim that answers the pair request it was checked against. */
+export interface VerifiedPairClaim {
+  /** The new device's key, wire form: the key that signed the claim. */
+  newKey: string;
+  /** The claim's content hash. The code and the confirmation are made from it. */
+  claimHash: string;
+  /** The new key's fingerprint: what the existing device shows. */
+  fingerprint: string;
+}
+
+/**
+ * The new device: the text to sign, as kind 'pair', to claim the pairing that the pair request
+ * `request` opens, for the device's own key `pubkey` (wire form). The request is checked first,
+ * at `now`. `nonce` is 16 fresh random bytes.
+ */
+export async function pairContent(
+  request: SignedMessage,
+  pubkey: string,
+  nonce: Uint8Array,
+  now = nowSeconds(),
+): Promise<string> {
+  const a = await call({
+    op: 'pair_content', signed: request, now, pubkey, nonce: toHex(nonce, 16, 'nonce'), ts: now,
+  });
+  return a['content'] as string;
+}
+
+/**
+ * The existing device: check a claim opened from the relay against the pair request, at `now`.
+ * It does not return the code. The existing device never shows the code: the person reads it
+ * off the new device and types it in.
+ */
+export async function verifyPairClaim(
+  claim: SignedMessage,
+  request: SignedMessage,
+  now = nowSeconds(),
+): Promise<VerifiedPairClaim> {
+  const a = await call({ op: 'verify_pair_claim', claim, signed: request, now });
+  return {
+    newKey: a['new_key'] as string,
+    claimHash: a['claim_hash'] as string,
+    fingerprint: a['fingerprint'] as string,
+  };
+}
+
+/**
+ * The new device: the 6-digit code to show for its own claim, from the claim's content hash
+ * (the `content_hash` of the signed claim).
+ */
+export async function pairCode(claimHash: string): Promise<string> {
+  return (await call({ op: 'pair_code', claim_hash: claimHash }))['code'] as string;
+}
+
+/**
+ * The existing device: the text to sign, as kind 'pair', with the key it opened the pairing
+ * with, to confirm the claim.
+ */
+export async function pairConfirmContent(pairingId: string, claimHash: string): Promise<string> {
+  const a = await call({ op: 'pair_confirm_content', pairing_id: pairingId, claim_hash: claimHash });
+  return a['content'] as string;
+}
+
+/**
+ * The new device: seal its signed claim to `epk`, the one-time key from the QR code (32 bytes
+ * of lowercase hex). Returns the envelope to send on the request's relay and channel.
+ * `random` is 44 fresh random bytes, never used twice.
+ */
+export async function pairSeal(
+  claim: SignedMessage,
+  epk: string,
+  pairingId: string,
+  random: Uint8Array,
+): Promise<string> {
+  const a = await call({
+    op: 'pair_seal', claim, epk, pairing_id: pairingId, random: toHex(random, 44, 'random'),
+  });
+  return a['envelope'] as string;
+}
+
+/**
+ * The existing device: open an envelope from the relay with `esk`, the 32-byte X25519 secret
+ * whose public key went into the QR code. Throws on anything not sealed to that key for this
+ * pairing. The claim that comes out is not yet checked: run `verifyPairClaim` on it.
+ */
+export async function pairOpen(envelope: string, esk: Uint8Array, pairingId: string): Promise<SignedMessage> {
+  if (typeof envelope !== 'string') throw new KeystoneCoreError('envelope must be a string');
+  const a = await call({ op: 'pair_open', envelope, esk: toHex(esk, 32, 'esk'), pairing_id: pairingId });
+  return a['claim'] as SignedMessage;
+}
+
+/**
+ * A pairing as a service stores it between calls: opaque JSON. Store what each call hands
+ * back, or delete the stored session when it hands back `null`.
+ */
+export type PairingSession = Record<string, unknown>;
+
+/** Why a session refused a call. */
+export type PairRefusal =
+  | 'closed'
+  | 'bad_token'
+  | 'expired'
+  | 'conflict'
+  | 'bad_claim'
+  | 'key_registered'
+  | 'not_claimed'
+  | 'wrong_code'
+  | 'bad_confirm';
+
+/** A call the session refused. The session may have counted a failure, or ended. */
+export interface PairRefused {
+  accepted: false;
+  /** Store this in place of the old session. `null`: the pairing is over; delete it. */
+  session: PairingSession | null;
+  refusal: PairRefusal;
+  /** In words. Its wording is not stable. */
+  reason: string;
+}
+
+export interface PairIssued {
+  /** Store this, keyed by `pairingId`. It holds the token's hash, never the token. */
+  session: PairingSession;
+  pairingId: string;
+  /** For the existing device only. Never in the QR code, never stored, never logged. */
+  claimToken: string;
+  /** The pair request's text. Sign it as kind 'request' with the service's key, exactly as it is. */
+  request: string;
+}
+
+/**
+ * A service: open a pairing for `account`, whose device has just signed in with `initKey`.
+ * `random` is 48 fresh random bytes; fewer, or more, is refused. `lifetimeSecs` is at most 120.
+ */
+export async function pairIssue(
+  params: { service: string; origin: string; relay: string; account: string; initKey: string; lifetimeSecs?: number },
+  random: Uint8Array,
+  now = nowSeconds(),
+): Promise<PairIssued> {
+  const a = await call({
+    op: 'pair_issue',
+    service: params.service,
+    origin: params.origin,
+    relay: params.relay,
+    account: params.account,
+    init_key: params.initKey,
+    lifetime_secs: params.lifetimeSecs ?? 120,
+    random: toHex(random, 48, 'random'),
+    now,
+  });
+  return {
+    session: a['session'] as PairingSession,
+    pairingId: a['pairing_id'] as string,
+    claimToken: a['claim_token'] as string,
+    request: a['request'] as string,
+  };
+}
+
+function refused(a: Record<string, unknown>): PairRefused {
+  return {
+    accepted: false,
+    session: a['session'] as PairingSession | null,
+    refusal: a['refusal'] as PairRefusal,
+    reason: a['reason'] as string,
+  };
+}
+
+/**
+ * A service: the existing device hands in a claim. `keyRegistered` says whether `claim.author`
+ * already belongs to any account: look it up first. Nothing is added to the account here.
+ * Whatever comes back, store `session` in place of the old one, or delete it if it is `null`.
+ */
+export async function pairClaim(
+  session: PairingSession,
+  claimToken: string,
+  claim: SignedMessage,
+  keyRegistered: boolean,
+  now = nowSeconds(),
+): Promise<({ accepted: true; session: PairingSession } & VerifiedPairClaim) | PairRefused> {
+  if (typeof keyRegistered !== 'boolean') throw new KeystoneCoreError('keyRegistered must be said');
+  const a = await call({
+    op: 'pair_claim', session, claim_token: claimToken, claim, key_registered: keyRegistered, now,
+  });
+  if (a['accepted'] !== true) return refused(a);
+  return {
+    accepted: true,
+    session: a['session'] as PairingSession,
+    newKey: a['new_key'] as string,
+    claimHash: a['claim_hash'] as string,
+    fingerprint: a['fingerprint'] as string,
+  };
+}
+
+/** A device was added. The service must tell the account's other devices. */
+export interface DeviceAdded {
+  account: string;
+  fingerprint: string;
+  at: number;
+  origin: string;
+}
+
+/**
+ * A service: the existing device confirms, with the code the person typed and the confirmation
+ * it signed. On `accepted`, the pairing is over: in one transaction delete the stored session
+ * and add `newKey` to the account, then send `event`. Otherwise store `session` in place of the
+ * old one, or delete it if it is `null`.
+ */
+export async function pairConfirm(
+  session: PairingSession,
+  claimToken: string,
+  code: string,
+  confirmSig: SignedMessage,
+  now = nowSeconds(),
+): Promise<{ accepted: true; session: null; newKey: string; event: DeviceAdded } | PairRefused> {
+  const a = await call({
+    op: 'pair_confirm', session, claim_token: claimToken, code, confirm_sig: confirmSig, now,
+  });
+  if (a['accepted'] !== true) return refused(a);
+  return { accepted: true, session: null, newKey: a['new_key'] as string, event: a['event'] as DeviceAdded };
 }
