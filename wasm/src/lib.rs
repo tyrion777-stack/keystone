@@ -61,13 +61,20 @@ enum Call {
         #[serde(default)]
         legacy: LegacyArg,
     },
-    /// The text a browser signs to sign in at `origin`.
-    SignInContent { origin: String, challenge: String },
-    /// What a service runs on a sign-in.
+    /// The text a browser signs to sign in at `origin`. `iat` is the time of signing (Unix
+    /// seconds): the clock when the person approves.
+    SignInContent {
+        origin: String,
+        challenge: String,
+        iat: u64,
+    },
+    /// What a service runs on a sign-in, at `now` (Unix seconds). A sign-in whose content has
+    /// no time (version 1) passes only with `legacy` `"accept"`.
     VerifySignIn {
         signed: SignedMessage,
         origin: String,
         challenge: String,
+        now: u64,
         #[serde(default)]
         legacy: LegacyArg,
     },
@@ -195,16 +202,21 @@ fn run(call: Call) -> Result<Value, KeystoneError> {
             }
             answer
         }
-        Call::SignInContent { origin, challenge } => {
-            json!({ "content": sign_in_content(&origin, &challenge)? })
+        Call::SignInContent {
+            origin,
+            challenge,
+            iat,
+        } => {
+            json!({ "content": sign_in_content(&origin, &challenge, iat)? })
         }
         Call::VerifySignIn {
             signed,
             origin,
             challenge,
+            now,
             legacy,
         } => json!({
-            "person": verify_sign_in(&signed, &origin, &challenge, legacy.into())?.to_wire(),
+            "person": verify_sign_in(&signed, &origin, &challenge, now, legacy.into())?.to_wire(),
             "form": form(&signed, SignatureKind::SignIn, legacy)?,
         }),
         Call::VerifyApproval {
@@ -466,15 +478,11 @@ mod tests {
             let answer = call(json!({
                 "op": "verify_sign_in", "signed": case["signed"],
                 "origin": case["expected_origin"], "challenge": case["expected_challenge"],
+                "now": 1_800_000_000u64,
             }));
             assert_eq!(answer["ok"], case["valid"], "{}: {answer}", case["name"]);
         }
-        let valid = &vectors["cases"][0];
-        let built = call(json!({
-            "op": "sign_in_content",
-            "origin": valid["expected_origin"], "challenge": valid["expected_challenge"],
-        }));
-        assert_eq!(built["content"], valid["signed"]["content"]);
+        // `sign_in_content` writes version 2 now: tests/sign_in_v2.rs checks its bytes.
     }
 
     #[test]

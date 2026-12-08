@@ -42,8 +42,9 @@ describe('keystone-core (WebAssembly)', () => {
   });
 
   it('builds sign-in content byte for byte as core does', async () => {
-    const [valid] = vectors('sign_in.json').cases;
-    expect(await signInContent(valid.expected_origin, valid.expected_challenge)).toBe(valid.signed.content);
+    const file = vectors('sign_in_v2.json');
+    const [valid] = file.cases;
+    expect(await signInContent(valid.expected_origin, valid.expected_challenge, file.iat)).toBe(valid.signed.content);
   });
 
   it('returns what a screen and an approval need', async () => {

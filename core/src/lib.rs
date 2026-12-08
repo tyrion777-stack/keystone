@@ -27,7 +27,7 @@ pub use pair::{
     pair_content, seal_pair_claim, verify_pair_claim, verify_pair_confirm,
 };
 pub use request::{Purpose, ServiceRequest, VerifiedApproval, VerifiedRequest, verify_approval};
-pub use sign_in::{sign_in_content, verify_sign_in};
+pub use sign_in::{SIGN_IN_MAX_AGE_SECS, SIGN_IN_MAX_SKEW_SECS, sign_in_content, verify_sign_in};
 pub use webauthn::{
     VerifiedPasskey, WebAuthnAssertion, WebAuthnExpectations, WebAuthnRegistration,
 };

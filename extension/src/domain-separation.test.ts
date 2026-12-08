@@ -164,8 +164,11 @@ describe('the legacy setting', () => {
     const { cases } = vectors('sign_in_domain.json');
     expect(cases.length).toBeGreaterThanOrEqual(22);
     for (const c of cases) {
-      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, 'accept')), c.name).toBe(c.valid);
-      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, 'reject')), c.name).toBe(c.valid_reject);
+      // Every case here is version 1 content, which has no time. Since version 2 it is taken
+      // only with 'accept', so `valid_reject` no longer describes 'reject': nothing here
+      // passes it. What 'reject' takes is in sign_in_v2.json.
+      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, NOW, 'accept')), c.name).toBe(c.valid);
+      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, NOW, 'reject')), c.name).toBe(false);
     }
   });
 
@@ -185,7 +188,7 @@ describe('the legacy setting', () => {
   it('defaults to accept: the old vectors pass as before, and none passes with reject', async () => {
     for (const c of vectors('sign_in.json').cases) {
       expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge)), c.name).toBe(c.valid);
-      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, 'reject')), c.name).toBe(false);
+      expect(await ok(verifySignIn(c.signed, c.expected_origin, c.expected_challenge, NOW, 'reject')), c.name).toBe(false);
     }
     for (const c of vectors('service_request.json').cases) {
       const run = (legacy?: Legacy) => c.kind === 'request'
@@ -228,7 +231,7 @@ describe('what the extension signs', () => {
     const toSign = await contentToSign(await prepareSignIn(challenge, ORIGIN), {});
     expect(toSign.kind).toBe('signin');
     const signed = signMessage(person, toSign.kind, toSign.content);
-    expect(await verifySignIn(signed, ORIGIN, challenge, 'reject')).toBe(bytesToHex(ed25519.getPublicKey(person)));
+    expect(await verifySignIn(signed, ORIGIN, challenge, undefined, 'reject')).toBe(bytesToHex(ed25519.getPublicKey(person)));
     expect(await verifyAs(signed, 'signin', 'reject')).toBe('domain');
     for (const kind of SIGNATURE_KINDS.filter(k => k !== 'signin')) {
       expect(await ok(verifyAs(signed, kind)), kind).toBe(false);

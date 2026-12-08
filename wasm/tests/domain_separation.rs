@@ -13,6 +13,8 @@ fn vectors(text: &str) -> Value {
 }
 
 const SETTINGS: [(&str, &str); 2] = [("accept", "valid"), ("reject", "valid_reject")];
+/// Version 1 sign-ins carry no time: any clock does.
+const NOW: u64 = 1_800_000_000;
 
 #[test]
 fn messages_verify_as_their_own_kind_only() {
@@ -53,13 +55,17 @@ fn sign_in_domain_vectors() {
     let cases = file["cases"].as_array().unwrap();
     assert!(cases.len() >= 22);
     for case in cases {
-        for (legacy, field) in SETTINGS {
+        // Every case in this file is version 1 content, which has no time. Since version 2 it
+        // is taken only with "accept", so `valid_reject` no longer describes "reject": nothing
+        // here passes it. What "reject" takes is in sign_in_v2.json.
+        for (legacy, expected) in [("accept", &case["valid"]), ("reject", &json!(false))] {
             let answer = call(json!({
                 "op": "verify_sign_in", "signed": case["signed"], "legacy": legacy,
                 "origin": case["expected_origin"], "challenge": case["expected_challenge"],
+                "now": NOW,
             }));
             assert_eq!(
-                answer["ok"], case[field],
+                &answer["ok"], expected,
                 "{} {legacy}: {answer}",
                 case["name"]
             );
@@ -103,6 +109,7 @@ fn legacy_defaults_to_accept_and_reject_refuses_the_old_form() {
         let mut c = json!({
             "op": "verify_sign_in", "signed": case["signed"],
             "origin": case["expected_origin"], "challenge": case["expected_challenge"],
+            "now": NOW,
         });
         if let Some(l) = legacy {
             c["legacy"] = json!(l);
@@ -178,11 +185,12 @@ fn answers_say_which_form_was_checked() {
         (&json!("domain"), &json!("legacy"))
     );
 
-    let sign_in = vectors(include_str!("../../test-vectors/sign_in_domain.json"));
+    let sign_in = vectors(include_str!("../../test-vectors/sign_in_v2.json"));
     let c = &sign_in["cases"][0];
     let answer = call(json!({
         "op": "verify_sign_in", "signed": c["signed"], "legacy": "reject",
         "origin": c["expected_origin"], "challenge": c["expected_challenge"],
+        "now": c["now"],
     }));
     assert_eq!(answer["ok"], true);
     assert_eq!(answer["form"], "domain");

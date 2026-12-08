@@ -177,7 +177,8 @@ Ok(Json(json!({ "token": token })))
 
 A bare signed challenge says nothing about where it was signed: a page on another site could
 fetch your challenge, get it signed, and pass it on. The Keystone extension signs your origin
-together with the challenge, and you check both:
+together with the challenge and the time (`iat`, its clock when the person approved), and you
+check all three:
 
 ```js
 // Your page. The challenge: 16 to 64 random bytes, lowercase hex, single use.
@@ -186,16 +187,37 @@ await fetch('/auth/keystone', { method: 'POST', body: JSON.stringify(signed) });
 ```
 
 ```rust
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use keystone_core::{Legacy, SignedMessage, verify_sign_in};
 
 let signed: SignedMessage = serde_json::from_slice(&body)?;
-// Your own origin, exactly as the browser shows it, and the challenge you issued.
+// Your own origin, exactly as the browser shows it, the challenge you issued, and your
+// clock in Unix seconds.
 // Legacy::Accept also takes sign-ins from extensions that have not updated yet.
-let person = verify_sign_in(&signed, "https://desk.example.com", &stored_challenge,
+let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+let person = verify_sign_in(&signed, "https://desk.example.com", &stored_challenge, now,
                             Legacy::Accept)?;
 mark_challenge_used(&stored_challenge).await?;
 let user = db.get_user_by_public_key(&person.to_wire()).await?;
 ```
+
+What the extension signed is `sign_in_content(origin, challenge, iat)`:
+
+```json
+{"kind":"keystone.signin","v":2,"origin":"https://desk.example.com","challenge":"…","iat":1800000000}
+```
+
+`verify_sign_in` refuses a sign-in signed more than 300 seconds before `now`
+(`SIGN_IN_MAX_AGE_SECS`) or dated more than 60 seconds after it (`SIGN_IN_MAX_SKEW_SECS`). So
+keep your server's clock right, and still mark each challenge used: the window bounds how long
+a stolen sign-in is worth anything, and the single-use challenge is what stops a replay inside
+it.
+
+An extension that has not updated yet signs version 1 content, which has no `iat`.
+`Legacy::Accept` still takes it, at any time; `Legacy::Reject` refuses it. Version 1 goes with
+`Legacy::Accept` in release 0.4.0. Pass `Legacy::Reject` once your users' extensions write
+version 2.
 
 A page can also hand the extension a signed request (see Signed Requests):
 `window.keystone.approve(signedRequest)` returns the approval. The extension refuses a request

@@ -33,6 +33,35 @@ Now the kind is in the signed bytes:
   `service_request_domain.json`, run in Rust, WebAssembly, the extension and the app. The
   existing vector files are unchanged and still pass with `Legacy::Accept`.
 
+### A sign-in carries the time it was signed
+
+A sign-in named the site and the challenge, but not when it was signed. How long a captured
+one stayed good was up to each service: as long as it kept the challenge. Now the time is
+inside the signature, and core checks it.
+
+- Sign-in content **version 2** adds a required `iat`: the signer's clock when the person
+  approved, in Unix seconds.
+  `{"kind":"keystone.signin","v":2,"origin":…,"challenge":…,"iat":…}`
+- `sign_in_content(origin, challenge, iat)` writes version 2. Nothing writes version 1 any
+  more.
+- `verify_sign_in(signed, origin, challenge, now, legacy)` takes the service's clock and
+  refuses a sign-in more than `SIGN_IN_MAX_AGE_SECS` (300) old, or dated more than
+  `SIGN_IN_MAX_SKEW_SECS` (60) ahead: `now - 300 <= iat <= now + 60`. The single-use
+  challenge is still the service's to enforce; the window bounds how long a sign-in is worth
+  stealing.
+- **Version 1**, which has no time, is unchanged byte for byte and is taken only under
+  `Legacy::Accept`, whatever form its signature is in. Under `Legacy::Reject` it is refused.
+  It is removed with `Legacy::Accept` in 0.4.0 (see Removal).
+- Version 2 is taken only in the domain-separated form, under either setting: it never
+  existed in the old one.
+- The extension builds the content when the person approves, not when the page asks, so `iat`
+  is the time of signing however long the window stood open.
+- Vectors: `test-vectors/sign_in_v2.json` (`gen_sign_in.py --v2`), run in Rust, WebAssembly,
+  the extension and the app. `sign_in.json` and `sign_in_domain.json` are unchanged. Their
+  cases are all version 1, so they pass as before with `Legacy::Accept`, and none of them
+  passes with `Legacy::Reject`: the `valid_reject` column of `sign_in_domain.json` describes
+  0.3.0 before this change, and `sign_in_v2.json` replaces it.
+
 ### Reply fields on a request, and key fingerprints
 
 A signed request could not say where its answer goes, so the relay and channel travelled beside
@@ -115,6 +144,11 @@ rather than show it as something to approve. **A build older than 0.3.0 refuses 
   request. The WebAssembly `verify_request` leaves `approval_content` out for one.
 - `verify_sign_in`, `ServiceRequest::verify`, `verify_approval` and `FollowStore::add` take a
   `legacy: Legacy` argument. Pass `Legacy::Accept` to keep taking what you take today.
+- `sign_in_content` takes `iat` and `verify_sign_in` takes `now`, both Unix seconds:
+  `sign_in_content(origin, challenge, iat)`, `verify_sign_in(signed, origin, challenge, now,
+  legacy)`. A service's clock must be within the window of its users' clocks: a browser more
+  than 60 seconds fast or 300 seconds slow cannot sign in. With `Legacy::Reject`, a sign-in
+  from an extension that still writes version 1 is refused.
 - `ServiceRequest::sign`, `VerifiedRequest::approve`, `create_follow` and `create_revocation`
   now sign in the new form. A verifier older than 0.3.0 rejects what they produce.
 - `VerifiedRequest::passkey_challenge` changed. It was the request's content hash; it is now
@@ -130,6 +164,10 @@ rather than show it as something to approve. **A build older than 0.3.0 refuses 
   default, or `"reject"`; anything else is an error answer) and answers with `form`. New op
   `verify_as`. In JavaScript, `signMessage` in the app and the extension takes the kind:
   `signMessage(seed, kind, content)`.
+- The WebAssembly `sign_in_content` needs `iat` and `verify_sign_in` needs `now`. In
+  JavaScript: `signInContent(origin, challenge, iat)` and `verifySignIn(signed, origin,
+  challenge, now, legacy)`, where `now` defaults to the clock. `legacy` moved from the fourth
+  argument to the fifth.
 
 ### Upgrade order: verifiers before signers
 
@@ -145,6 +183,8 @@ In release 0.4.0, and not before 2027-03-08:
 
 - `Legacy::Accept` stops taking old-form signatures for sign-ins, requests, approvals and
   follows. Old-form follow records are dropped.
+- Sign-in content version 1, which carries no time, goes with it: every sign-in must then be
+  version 2, with an `iat` inside the window.
 - `Identity::sign` is removed. (`SignedMessage::verify` stays, deprecated, in 0.4.)
 
 Old-form **revocations are accepted for good**: refusing one would bring a revoked key back.
@@ -152,9 +192,10 @@ Verifiers of revocations keep passing `Legacy::Accept`.
 
 ### Also in this release
 
-- **Sign-in bound to a site** (`sign_in`): `sign_in_content(origin, challenge)` is what a
-  browser signs; `verify_sign_in(signed, origin, challenge, legacy)` is what the service checks. A
-  signature made on one site fails on every other. Vectors: `test-vectors/sign_in.json`.
+- **Sign-in bound to a site** (`sign_in`): `sign_in_content(origin, challenge, iat)` is what a
+  browser signs; `verify_sign_in(signed, origin, challenge, now, legacy)` is what the service
+  checks. A signature made on one site fails on every other. Vectors:
+  `test-vectors/sign_in.json` (version 1) and `sign_in_v2.json`.
 - `VerifiedRequest::approval_content`: the text to sign to approve a request, for a key held
   outside an `Identity` (a browser extension, a phone app).
 
