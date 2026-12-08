@@ -282,6 +282,21 @@ mark_used(&ok.nonce)?;               // each nonce must be accepted once
 let person = ok.person;              // the approving key
 ```
 
+A request can also say where the approval is sent. The relay and channel are then inside
+what the service signed, so a QR or link cannot point the answer somewhere else:
+
+```rust
+let request = ServiceRequest::new("Front desk", "https://desk.example.com",
+                                  Purpose::CheckIn, None, now, 120)?
+    .with_reply("wss://relay.example.com/ws", "c0ffee00c0ffee00")?;
+```
+
+Both fields come together or not at all, and `verify` checks them as `with_reply` does. A
+build older than 0.3.0 refuses a request that carries them.
+
+To show a key to a person, use `key_fingerprint(&seen.service_key)`: a short form like
+`2563 cb3f 89f7 31be 4116`. Show the fingerprint; pin and compare the whole key.
+
 An approval cannot be reused for another request, another service or another purpose.
 The service name is only a label: anyone can claim any name. Trust the service's key,
 pinned the first time the person links.

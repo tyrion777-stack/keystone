@@ -664,6 +664,20 @@
       "valid_reject": false
     },
     {
+      "name": "reply_relay_port_plus_sign",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com:+443\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "1f908aa1938e96507e90e3b9bd5bd8e16d4fc9f74c908fe1884d2174ae95246b",
+        "signature": "208fc09fbb9fe2f90ade91496a28a08d3705d4e5384ed91c2de70fd90d4b316b99d87d239d26d95f8b76735005158aa68684847c52cab90c8f99c32e7763e800"
+      },
+      "valid_reject": false,
+      "note": "Digits only: some number parsers take a leading plus."
+    },
+    {
       "name": "reply_relay_ipv6",
       "kind": "request",
       "valid": false,

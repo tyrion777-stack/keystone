@@ -248,6 +248,8 @@ if REPLY:
     reply_case("reply_relay_bad_port", False, relay="wss://relay.example.com:99999")
     reply_case("reply_relay_empty_port", False, relay="wss://relay.example.com:")
     reply_case("reply_relay_port_leading_zero", False, relay="wss://relay.example.com:0443")
+    reply_case("reply_relay_port_plus_sign", False, relay="wss://relay.example.com:+443",
+               note="Digits only: some number parsers take a leading plus.")
     reply_case("reply_relay_ipv6", False, relay="ws://[::1]:8765")
     reply_case("reply_relay_trailing_slash", False, relay="wss://relay.example.com/",
                note="The channel is added after one slash, so the relay may not end in one.")

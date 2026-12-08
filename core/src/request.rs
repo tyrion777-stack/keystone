@@ -17,11 +17,17 @@
 //! challenge. It is `passkey_challenge(SignatureKind::Approval, approval_content)`, so the
 //! passkey signature is bound to the same text, and the same kind, as a key's approval.
 //!
+//! A request may also say where the answer goes: `relay` and `channel`, set with
+//! `ServiceRequest::with_reply`. They are inside what the service signs, so the phone sends its
+//! answer where the service said and nowhere else; a relay or channel written beside the signed
+//! request, in a QR or a link, is not part of it and must be ignored. Both are present or both
+//! are absent, and a request without them is the same bytes it always was.
+//!
 //! The service name is only a label. Anyone can sign a request that claims any name; what the
 //! person can trust is the service's key, pinned on first link.
 
 use rand::{RngCore, rngs::OsRng};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::KeystoneError;
 use crate::identity::{self, Identity, Legacy, SignatureKind, SignedMessage};
@@ -41,6 +47,11 @@ const MAX_NONCE_HEX: usize = 128;
 const MAX_SERVICE_NAME_CHARS: usize = 64;
 const MAX_ORIGIN_LEN: usize = 256;
 const MAX_PAYLOAD_LEN: usize = 2048;
+/// The longest `relay`, in bytes.
+pub const MAX_RELAY_LEN: usize = 512;
+/// The shortest and longest `channel`, in bytes.
+pub const MIN_CHANNEL_LEN: usize = 8;
+pub const MAX_CHANNEL_LEN: usize = 128;
 /// Bound on a signed request or approval's content, checked before parsing.
 const MAX_CONTENT_LEN: usize = 4096;
 
@@ -76,6 +87,27 @@ pub struct ServiceRequest {
     /// The text to sign. Present exactly when `purpose` is `sign`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<String>,
+    /// Where the answer is sent: `wss://host[:port][/path]`, or `ws://` to `localhost` or
+    /// `127.0.0.1` for development. Present exactly when `channel` is. Set both with
+    /// `with_reply`.
+    #[serde(
+        default,
+        deserialize_with = "string_if_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub relay: Option<String>,
+    /// The channel on `relay` the answer is sent to: 8 to 128 of `A-Z a-z 0-9 _ -`.
+    #[serde(
+        default,
+        deserialize_with = "string_if_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub channel: Option<String>,
+}
+
+/// A reply field is a string or is left out. `null` is refused, so "no reply" has one spelling.
+fn string_if_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 /// A request whose signature and fields have been checked.
@@ -136,9 +168,22 @@ impl ServiceRequest {
             issued_at: now,
             expires_at,
             payload,
+            relay: None,
+            channel: None,
         };
         request.validate(now)?;
         Ok(request)
+    }
+
+    /// Say where the answer to this request goes: the `channel` on `relay`. Both are checked
+    /// here exactly as `verify` checks them, and both become part of what `sign` signs. A
+    /// reply already set is replaced.
+    pub fn with_reply(mut self, relay: &str, channel: &str) -> Result<Self, KeystoneError> {
+        validate_relay(relay)?;
+        validate_channel(channel)?;
+        self.relay = Some(relay.into());
+        self.channel = Some(channel.into());
+        Ok(self)
     }
 
     /// Sign this request with the service's identity, as `SignatureKind::Request`.
@@ -191,6 +236,15 @@ impl ServiceRequest {
         }
         if now >= self.expires_at.saturating_add(CLOCK_SKEW_SECS) {
             return fail("expired");
+        }
+
+        match (&self.relay, &self.channel) {
+            (None, None) => {}
+            (Some(relay), Some(channel)) => {
+                validate_relay(relay)?;
+                validate_channel(channel)?;
+            }
+            _ => return fail("relay and channel come together or not at all"),
         }
 
         match (&self.purpose, &self.payload) {
@@ -329,6 +383,86 @@ pub(crate) fn validate_origin(origin: &str) -> Result<(), KeystoneError> {
         Some(p) => !p.is_empty() && !p.starts_with('0') && p.len() <= 5 && p.parse::<u16>().is_ok(),
     };
     if host_ok && port_ok { Ok(()) } else { bad() }
+}
+
+/// Where an answer is sent: `wss://host[:port][/path]`. Unencrypted `ws://` is taken only to
+/// this machine, `localhost` or `127.0.0.1`, for development.
+///
+/// One spelling per relay, and nothing a URL parser could read two ways: the scheme and host
+/// are lowercase, and there is no user info, query, fragment, escape or backslash. The path is
+/// empty or `/segment` one or more times, each segment of `A-Z a-z 0-9 . _ ~ -` and not `.` or
+/// `..`; it does not end in `/`, because the channel is added after one.
+pub(crate) fn validate_relay(relay: &str) -> Result<(), KeystoneError> {
+    let bad = || {
+        Err(KeystoneError::Request(
+            "relay must be wss://host[:port][/path], or ws:// to localhost or 127.0.0.1, \
+             at most 512 bytes"
+                .into(),
+        ))
+    };
+    if relay.len() > MAX_RELAY_LEN {
+        return bad();
+    }
+    let (rest, this_machine_only) = if let Some(rest) = relay.strip_prefix("wss://") {
+        (rest, false)
+    } else if let Some(rest) = relay.strip_prefix("ws://") {
+        (rest, true)
+    } else {
+        return bad();
+    };
+    let (authority, path) = rest
+        .split_once('/')
+        .map_or((rest, None), |(a, p)| (a, Some(p)));
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(h, p)| (h, Some(p)));
+    // The host in its one spelling: lowercase letters, digits, `.` and `-`, with no empty label
+    // and no `.` or `-` at either end. No room for user info, a bracketed address or anything
+    // not ASCII.
+    let host_ok = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && !host.contains("..");
+    // No port, or 1 to 65535 in decimal digits alone (`parse` by itself would take `+443`).
+    let port_ok = port.is_none_or(|p| {
+        !p.starts_with('0') && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok()
+    });
+    if !host_ok || !port_ok {
+        return bad();
+    }
+    if this_machine_only && host != "localhost" && host != "127.0.0.1" {
+        return bad();
+    }
+    let segment_ok = |s: &str| {
+        !s.is_empty()
+            && s != "."
+            && s != ".."
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-'))
+    };
+    match path {
+        Some(path) if !path.split('/').all(segment_ok) => bad(),
+        _ => Ok(()),
+    }
+}
+
+/// A channel on a relay: 8 to 128 of `A-Z a-z 0-9 _ -`, so it is one path segment and nothing
+/// else.
+pub(crate) fn validate_channel(channel: &str) -> Result<(), KeystoneError> {
+    let ok = (MIN_CHANNEL_LEN..=MAX_CHANNEL_LEN).contains(&channel.len())
+        && channel
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(KeystoneError::Request(
+            "channel must be 8 to 128 of A-Z a-z 0-9 _ -".into(),
+        ))
+    }
 }
 
 /// 16 to 64 bytes of lowercase hex: a nonce, or a sign-in challenge.

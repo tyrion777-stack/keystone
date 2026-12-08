@@ -82,6 +82,14 @@ export interface ServiceRequest {
   issued_at: number;
   expires_at: number;
   payload?: string;
+  /**
+   * Where the answer goes: wss://host[:port][/path], or ws:// to localhost or 127.0.0.1.
+   * Present exactly when `channel` is. Both are inside what the service signed; a relay or
+   * channel from anywhere else is not part of the request.
+   */
+  relay?: string;
+  /** The channel on `relay`: 8 to 128 of A-Z a-z 0-9 _ -. */
+  channel?: string;
 }
 
 export interface VerifiedRequest {
@@ -143,7 +151,11 @@ export function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** Check a service's signed request: its signature, every field, and its time window. */
+/**
+ * Check a service's signed request: its signature, every field, and its time window. The
+ * `request` that comes back has `relay` and `channel` when the service signed them, already
+ * checked, and neither key when it did not.
+ */
 export async function verifyRequest(
   signed: SignedMessage,
   now = nowSeconds(),
@@ -207,4 +219,19 @@ export async function verifyAs(
   legacy: Legacy = 'accept',
 ): Promise<SignatureForm> {
   return (await call({ op: 'verify_as', signed, kind, legacy }))['form'] as SignatureForm;
+}
+
+/**
+ * The fingerprint of a public key in wire form: the short form a person compares by eye,
+ * like `2563 cb3f 89f7 31be 4116`.
+ *
+ *   f           = blake3("keystone/v1/key-fingerprint" || 0x00 || utf8(wireKey))
+ *   fingerprint = lowercase hex of f[0..10], in 5 groups of 4 joined by single spaces
+ *
+ * Throws if `wireKey` is not a key in wire form (bare hex for Ed25519, `p256:` + hex for
+ * P-256). It is 80 bits: show it, but pin and compare whole keys.
+ */
+export async function keyFingerprint(wireKey: string): Promise<string> {
+  if (typeof wireKey !== 'string') throw new KeystoneCoreError('key must be a string');
+  return (await call({ op: 'key_fingerprint', key: wireKey }))['fingerprint'] as string;
 }

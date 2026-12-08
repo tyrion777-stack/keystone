@@ -56,7 +56,7 @@ fn reply_vectors() {
         "../../test-vectors/service_request_reply.json"
     ));
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 72);
+    assert!(cases.len() >= 73);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let now = case["now"].as_u64().unwrap();

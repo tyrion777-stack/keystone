@@ -33,6 +33,40 @@ Now the kind is in the signed bytes:
   `service_request_domain.json`, run in Rust, WebAssembly, the extension and the app. The
   existing vector files are unchanged and still pass with `Legacy::Accept`.
 
+### Reply fields on a request, and key fingerprints
+
+A signed request could not say where its answer goes, so the relay and channel travelled beside
+it, in the QR or the link, where anyone could change them. Now they can be inside the signature:
+
+- `ServiceRequest` has two optional fields, `relay` and `channel`, written after `payload`.
+  Both are present or both are absent. `ServiceRequest::with_reply(relay, channel)` sets them.
+- `relay` is `wss://host[:port][/path]`, or `ws://` to `localhost` or `127.0.0.1` (any port) for
+  development; at most 512 bytes. The scheme and host are lowercase. No user info, query,
+  fragment, escape or backslash. The path is empty or `/segment` one or more times, each segment
+  of `A-Z a-z 0-9 . _ ~ -` and not `.` or `..`, with no `/` at the end (the channel is added
+  after one).
+- `channel` is 8 to 128 of `A-Z a-z 0-9 _ -`.
+- Both are checked in `with_reply` and in `ServiceRequest::verify`, by the same code. A field
+  that is `null` or not a string is refused.
+- A request without them serializes byte for byte as before, and every existing vector file is
+  unchanged. Signatures over requests already issued still match.
+- `key_fingerprint(&PublicKey)`: the short form of a key that a person compares by eye,
+  `blake3("keystone/v1/key-fingerprint" || 0x00 || utf8(wire(key)))`, the lowercase hex of its
+  first 10 bytes in 5 groups of 4 joined by spaces (`2563 cb3f 89f7 31be 4116`). 80 bits: show
+  it, but pin and compare whole keys.
+- The WebAssembly interface: `verify_request` hands on `relay` and `channel` inside `request`;
+  new op `key_fingerprint`. In JavaScript, `ServiceRequest.relay?` and `.channel?`, and
+  `keyFingerprint(wireKey)`.
+- Vectors: `test-vectors/service_request_reply.json` (`gen_service_request.py --form reply`)
+  and `test-vectors/key_fingerprint.json` (`gen_key_fingerprint.py`), run in Rust and through
+  the WebAssembly interface.
+
+**Older verifiers refuse requests that carry reply fields.** `ServiceRequest` is read with
+`deny_unknown_fields`, so a build older than 0.3.0 answers "unknown field `relay`" to any
+request that names a reply. A service must not put reply fields in its requests until every
+verifier that reads them (the app, the extension) is on 0.3.0. Requests without the fields are
+read by old and new builds alike.
+
 ### Breaking
 
 - `verify_sign_in`, `ServiceRequest::verify`, `verify_approval` and `FollowStore::add` take a

@@ -125,6 +125,9 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 - [x] A service has its own Keystone identity and signs every request: origin, purpose
       (`link`, `check-in`, `sign`), nonce, expiry (`ServiceRequest`, `core/src/request.rs`). At most
       10 minutes, 60 s clock slack; names cannot carry control or text-direction characters
+- [x] A request can carry where its answer goes, inside the signature: `relay` and `channel`,
+      both or neither (`ServiceRequest::with_reply`). The app still has to stop taking them from
+      outside the signed request
 - [x] The approval signs the request's hash, the service's key and the purpose, so it cannot be
       replayed for another request, another service or another purpose (`verify_approval`)
 - [x] A passkey can approve a request: its challenge is `passkey_challenge(approval,
