@@ -1,4 +1,5 @@
 import type { Pending } from './requests';
+import { createGate } from './approval-gate';
 
 const params = new URLSearchParams(window.location.search);
 const requestId = params.get('id');
@@ -13,10 +14,40 @@ const pwBlock    = document.getElementById('ap-pw-block') as HTMLElement;
 // Unlocked: approving is one click. Locked, or the session ran out meanwhile: ask for the password.
 let needPassword = true;
 
+// A site opens this window while the person may be typing into the site, so nothing here takes
+// focus, and Approve and Forget work only once the window has been shown, focused and visible
+// for a full second (approval-gate.ts). Focus or visible again restarts the second; blur or
+// hidden disarms at once. Only the person's own clicks and keys count (isTrusted).
+const gate = createGate({
+  now: () => performance.now(),
+  setTimer: (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    return () => clearTimeout(t);
+  },
+});
+let shown = false;
+let busy = false;
+
+function refreshButtons() {
+  approveBtn.disabled = busy || !gate.armed;
+  forgetBtn.disabled = busy || !gate.armed;
+}
+gate.onChange(refreshButtons);
+
+function regate() {
+  if (shown && document.visibilityState === 'visible') gate.start();
+}
+
+window.addEventListener('focus', regate);
+window.addEventListener('blur', () => gate.disarm());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') regate();
+  else gate.disarm();
+});
+
 function askForPassword() {
   needPassword = true;
   pwBlock.hidden = false;
-  pwInput.focus();
 }
 
 function text(id: string, value: string) {
@@ -94,22 +125,26 @@ async function init() {
   render(req);
   (document.getElementById('loading') as HTMLElement).hidden = true;
   (document.getElementById('content') as HTMLElement).hidden = false;
-  if (req.kind === 'blocked') return;
-  if (req.unlocked) {
-    needPassword = false;
-    pwBlock.hidden = true;
-    approveBtn.focus();
-  } else {
-    askForPassword();
+  if (req.kind !== 'blocked') {
+    if (req.unlocked) {
+      needPassword = false;
+      pwBlock.hidden = true;
+    } else {
+      askForPassword();
+    }
   }
+  shown = true;
+  gate.start();
 }
 
-approveBtn.addEventListener('click', async () => {
+async function approve() {
+  if (!gate.armed || busy) return;
   const pw = needPassword ? pwInput.value : undefined;
   if (needPassword && !pw) { errEl.textContent = 'Password required'; return; }
 
   const label = approveBtn.textContent;
-  approveBtn.disabled = true;
+  busy = true;
+  refreshButtons();
   approveBtn.textContent = needPassword ? 'Unlocking…' : 'Signing…';
   errEl.textContent = '';
 
@@ -119,34 +154,59 @@ approveBtn.addEventListener('click', async () => {
     password: pw,
   }) as { error?: string } | null;
 
-  if (result?.error === 'LOCKED') {
-    errEl.textContent = 'Keystone locked meanwhile. Enter your password.';
-    approveBtn.disabled = false;
+  if (result?.error === 'LOCKED' || result?.error === 'WRONG_PASSWORD') {
+    // Asked again: the gate closes for another full second, so a key already on its way
+    // (a second Enter) cannot submit the next attempt.
+    busy = false;
     approveBtn.textContent = label;
-    askForPassword();
-  } else if (result?.error === 'WRONG_PASSWORD') {
-    errEl.textContent = 'Wrong password — try again.';
-    approveBtn.disabled = false;
-    approveBtn.textContent = label;
-    pwInput.value = '';
-    pwInput.focus();
+    if (result.error === 'LOCKED') {
+      errEl.textContent = 'Keystone locked meanwhile. Enter your password.';
+      askForPassword();
+    } else {
+      errEl.textContent = 'Wrong password — try again.';
+      pwInput.value = '';
+    }
+    gate.start();
+    refreshButtons();
   } else {
     window.close();
   }
-});
+}
 
-denyBtn.addEventListener('click', async () => {
+let denied = false;
+async function deny() {
+  if (denied) return;
+  denied = true;
   await chrome.runtime.sendMessage({ type: 'SIGN_DENIED', requestId });
   window.close();
+}
+
+approveBtn.addEventListener('click', (e) => {
+  if (e.isTrusted) approve();
 });
 
-forgetBtn.addEventListener('click', async () => {
+denyBtn.addEventListener('click', deny);
+
+forgetBtn.addEventListener('click', async (e) => {
+  if (!e.isTrusted || !gate.armed || busy) return;
+  busy = true;
+  refreshButtons();
   await chrome.runtime.sendMessage({ type: 'FORGET_PIN', requestId });
   window.close();
 });
 
+// Enter in the password field submits only while the gate is armed. Escape always denies.
 pwInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') approveBtn.click();
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  if (e.isTrusted && gate.armed) approve();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    deny();
+  }
 });
 
 init();

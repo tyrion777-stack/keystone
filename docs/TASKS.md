@@ -145,7 +145,9 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
       read them; `window.keystone` is read-only and frozen.
 - [x] Approval popup — every request opens it; shows requesting origin + challenge,
       password prompt when locked, approve/deny. Wrong password shows inline error,
-      does not close.
+      does not close. Nothing in it takes focus, and Approve works only after the window
+      has been shown and focused for 1 s (a switch away restarts the second), so a key
+      the person meant for the site cannot approve. Escape denies.
 - [x] Popup UI — setup flow (import existing key hex or generate new),
       backup prompt for generated keys, lock/unlock, pubkey display with copy.
 - [x] New passwords: at least 12 characters (Unicode code points), checked in the popup
