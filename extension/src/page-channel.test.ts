@@ -49,6 +49,17 @@ const opened: MessagePort[] = [];
 const settle = () => new Promise(r => setTimeout(r, 20));
 const keystone = () => (win as unknown as { keystone: Keystone }).keystone;
 
+// The worker's side of a sign request: it answers at once with a request id, and pushes the
+// result to this document later, when the person has decided (here: a moment later).
+let requests = 0;
+const push = (requestId: string, result: unknown, senderId?: string) =>
+  fake.sendFromWorker({ type: 'KEYSTONE_RESULT', requestId, result }, senderId);
+function decideSoon(result: unknown) {
+  const requestId = `request-${++requests}`;
+  setTimeout(() => push(requestId, result), 5);
+  return { requestId };
+}
+
 // Each test gets a fresh copy of each script, run as Chrome runs it: once, at load. They are
 // plain scripts, not modules, so the path is a string to keep TypeScript from asking for exports.
 const CONTENT: string = './content';
@@ -68,8 +79,8 @@ beforeEach(() => {
   fake.chrome.runtime.sendMessage.mockImplementation(async (msg: Record<string, unknown>) => {
     switch (msg['type']) {
       case 'GET_PUBKEY': return { pubkey: 'dd'.repeat(32) };
-      case 'SIGN_IN_REQUEST': return { signed: SIGNED };
-      case 'APPROVE_REQUEST': return { error: 'User denied the request' };
+      case 'SIGN_IN_REQUEST': return decideSoon({ signed: SIGNED });
+      case 'APPROVE_REQUEST': return decideSoon({ error: 'User denied the request' });
       default: return {};
     }
   });
@@ -228,6 +239,122 @@ describe('nothing on the window bus', () => {
     fake.chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Extension context invalidated.'));
     await expect(keystone().getPublicKey()).rejects.toThrow('Extension context invalidated.');
     expect(win.bus).toEqual([{ __ks_hello: true }]);
+  });
+});
+
+describe('the result is pushed later, when the person has decided', () => {
+  // Acts as inject.ts by hand: one request, and everything that arrives on its reply port.
+  async function request(msg: Record<string, unknown>) {
+    await loadContent();
+    const ch = new MessageChannel();
+    win.postMessage({ __ks_hello: true }, ORIGIN, [ch.port2]);
+    await settle();
+    const req = new MessageChannel();
+    const got: unknown[] = [];
+    req.port1.onmessage = e => got.push(e.data);
+    ch.port1.postMessage(msg, [req.port2]);
+    await settle();
+    return got;
+  }
+  const SIGN_IN = { type: 'SIGN_IN', challenge: 'ab'.repeat(16) };
+
+  beforeEach(() => {
+    fake.chrome.runtime.sendMessage.mockImplementation(async () => ({ requestId: 'r-1' }));
+  });
+
+  it('the worker’s request id is not an answer: the reply port stays open and silent', async () => {
+    const got = await request(SIGN_IN);
+    expect(got).toEqual([]);
+    push('r-1', { signed: SIGNED });
+    await settle();
+    expect(got).toEqual([{ signed: SIGNED }]);
+  });
+
+  it('delivers one result per request: a second push is dropped', async () => {
+    const got = await request(SIGN_IN);
+    push('r-1', { error: 'User denied the request' });
+    push('r-1', { signed: SIGNED });
+    await settle();
+    expect(got).toEqual([{ error: 'User denied the request' }]);
+  });
+
+  it('ignores a push for a request this document did not make', async () => {
+    const got = await request(SIGN_IN);
+    push('r-2', { signed: SIGNED });
+    await settle();
+    expect(got).toEqual([]);
+  });
+
+  it('ignores a push that does not come from this extension', async () => {
+    const got = await request(SIGN_IN);
+    push('r-1', { signed: SIGNED }, 'some-other-extension');
+    await settle();
+    expect(got).toEqual([]);
+    push('r-1', { signed: SIGNED });
+    await settle();
+    expect(got).toEqual([{ signed: SIGNED }]);
+  });
+
+  it('passes on the signed message or the error, and nothing else', async () => {
+    const got = await request(SIGN_IN);
+    push('r-1', { signed: SIGNED, requestId: 'r-1', tabId: 7, extra: 'x' });
+    await settle();
+    expect(got).toEqual([{ signed: SIGNED }]);
+  });
+
+  it('a push with no result in it is an error for the page, not a hang', async () => {
+    const got = await request(SIGN_IN);
+    push('r-1', null);
+    await settle();
+    expect(got).toEqual([{ error: 'Signing failed' }]);
+  });
+
+  it('a refusal from the worker is answered at once', async () => {
+    fake.chrome.runtime.sendMessage.mockImplementation(async () => ({ error: 'Too many requests' }));
+    expect(await request(SIGN_IN)).toEqual([{ error: 'Too many requests' }]);
+  });
+
+  it('an answer that is neither a request id nor an error is a failure, never a result', async () => {
+    fake.chrome.runtime.sendMessage.mockImplementation(async () => ({ signed: SIGNED }));
+    expect(await request(SIGN_IN)).toEqual([{ error: 'Signing failed' }]);
+    fake.chrome.runtime.sendMessage.mockImplementation(async () => undefined);
+    expect(await request(SIGN_IN)).toEqual([{ error: 'Signing failed' }]);
+  });
+
+  it('gives up after 120 s, and a push after that goes nowhere', async () => {
+    const got = await request(SIGN_IN);
+    const turn = () => new Promise(r => setImmediate(r));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // The timer was set before the clock was faked, so this test restarts the request.
+      const ch = new MessageChannel();
+      const req = new MessageChannel();
+      const late: unknown[] = [];
+      req.port1.onmessage = e => late.push(e.data);
+      fake.chrome.runtime.sendMessage.mockImplementation(async () => ({ requestId: 'r-9' }));
+      // A second hello is not taken (content.ts takes one), so load a fresh copy.
+      vi.resetModules();
+      win = new FakeWindow();
+      (globalThis as unknown as { window: unknown }).window = win;
+      await loadContent();
+      win.postMessage({ __ks_hello: true }, ORIGIN, [ch.port2]);
+      await vi.advanceTimersByTimeAsync(1);
+      await turn();
+      ch.port1.postMessage(SIGN_IN, [req.port2]);
+      for (let i = 0; i < 5; i++) await turn();
+      await vi.advanceTimersByTimeAsync(119_990);
+      for (let i = 0; i < 5; i++) await turn();
+      expect(late).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20);
+      for (let i = 0; i < 5; i++) await turn();
+      expect(late).toEqual([{ error: 'Keystone: request timed out' }]);
+      push('r-9', { signed: SIGNED });
+      for (let i = 0; i < 5; i++) await turn();
+      expect(late).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(got).toEqual([]);
   });
 });
 
