@@ -265,7 +265,7 @@ The extension:
   the OS keychain)
 - Injects a `window.keystone` API into every page
 - Any site that wants Keystone auth calls
-  `window.keystone.sign(challenge)` — the extension handles it
+  `window.keystone.signIn(challenge)` — the extension handles it
 - You set your password once at install
 - Your identity follows you to every site without re-setup
 

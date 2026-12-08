@@ -280,8 +280,10 @@ The identity wallet. This is the leap from "auth plugin per site" to
 
 - Key stored in `chrome.storage.local` — outside clearable browser storage
 - OS keychain backing — survives browser reinstalls
-- Injects two functions into every page:
-  - `window.keystone.sign(challenge)` — signs any challenge, returns signature
+- Injects three functions into every page:
+  - `window.keystone.signIn(challenge)` — signs a sign-in the extension builds, naming
+    the page's real origin and the challenge (never text the page chose)
+  - `window.keystone.approve(request)` — answers a service's signed request for this site
   - `window.keystone.getPublicKey()` — returns your pubkey
 - Any site that calls those functions gets Keystone auth working
 - You set your password once at install. Done forever.
