@@ -23,3 +23,10 @@ local.properties
 
 # Built by wasm/build.mjs
 /wasm/js/*.generated.ts
+
+# Leftover manual test files in the repo root; deleted once 0.4 covers that scenario
+/joe_file.txt
+/test_large.bin
+/content/
+/keystone_content/
+/other_content/
