@@ -79,8 +79,11 @@ async function loadCore() {
   await page.waitForFunction(() => window.keystone?.isInstalled);
 
   const windowsOpened = () => browser.targets().filter(t => t.url().includes('approval.html')).length;
+  // A window that was just answered may still be closing: the next window is one not seen yet.
+  const seenWindows = new Set();
   const nextWindow = async () => {
-    const t = await browser.waitForTarget(t => t.url().includes('approval.html'), { timeout: 5000 });
+    const t = await browser.waitForTarget(t => t.url().includes('approval.html') && !seenWindows.has(t), { timeout: 5000 });
+    seenWindows.add(t);
     const w = await t.asPage();
     await w.waitForSelector('#content:not([hidden])');
     await armed(w);
@@ -91,7 +94,13 @@ async function loadCore() {
   const armed = w => w.waitForFunction(() => !document.getElementById('approve-btn').disabled);
   const shown = (w, sel) => w.$eval(sel, e => !e.hidden);
   const textOf = (w, sel) => w.$eval(sel, e => e.textContent);
-  const tryCall = (fn, arg) => page.evaluate((fn, arg) => window.keystone[fn](arg).then(r => r, e => ({ error: e.message })), fn, arg);
+  // This script asks far more often than a site may (src/rate-limit.ts: three requests, one
+  // more every 20 s, none after a Deny). The limits are tested in e2e/request-lifecycle.pw.ts
+  // and src/request-lifecycle.test.ts; here every call starts with a full budget.
+  const tryCall = async (fn, arg) => {
+    await popup.evaluate(() => chrome.storage.session.remove('rate_limit'));
+    return page.evaluate((fn, arg) => window.keystone[fn](arg).then(r => r, e => ({ error: e.message })), fn, arg);
+  };
 
   // 1. No way left to sign text the page chose.
   check(await page.evaluate(() => typeof window.keystone.sign) === 'undefined', 'bare sign() is gone');
