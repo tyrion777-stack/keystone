@@ -55,7 +55,8 @@ pub enum SignatureKind {
     Request,
     /// A person's approval of a request (`request::VerifiedRequest::approve`).
     Approval,
-    /// Reserved: pairing a device.
+    /// Pairing a device: the new device's claim and the existing device's confirmation
+    /// (`pair`).
     Pair,
     /// Reserved: offering a file.
     FileOffer,

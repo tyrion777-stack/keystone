@@ -35,7 +35,7 @@ export type Pending =
       kind: 'approve';
       origin: string;
       service: string;
-      purpose: Purpose;
+      purpose: Exclude<Purpose, 'pair'>;
       payload: string | null;
       serviceKey: string;
       /** When this site's key was first remembered; null the first time. */
@@ -88,6 +88,8 @@ export async function prepareApproval(
     throw e;
   }
   const r = verified.request;
+  // A pair request is never approved: it is answered with a pair claim, by another flow.
+  if (r.purpose === 'pair') throw new Refused('A pairing request cannot be approved here');
   // The check a phone cannot make: the request names the site the page is really on.
   if (r.origin !== origin) throw new Refused(`This request is for ${r.origin}, not this site`);
 
@@ -123,7 +125,9 @@ export async function contentToSign(p: Pending, pins: Pins, now?: number): Promi
   if (p.kind === 'blocked') throw new Refused('This site’s key changed; nothing was signed');
   const again = await prepareApproval(p.signed, p.origin, pins, now);
   if (again.kind !== 'approve') throw new Refused('This site’s key changed; nothing was signed');
-  return { kind: 'approval', content: (await verifyRequest(p.signed, now)).approvalContent };
+  const content = (await verifyRequest(p.signed, now)).approvalContent;
+  if (content === null) throw new Refused('A pairing request cannot be approved here');
+  return { kind: 'approval', content };
 }
 
 /** Remember this site's key the first time the person approves one of its requests. */

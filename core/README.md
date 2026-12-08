@@ -303,6 +303,48 @@ pinned the first time the person links.
 
 ---
 
+## Pairing a New Device
+
+A person who is signed in on one device adds another: the first shows a QR code, the second
+scans it and shows a 6-digit code, and the person types that code into the first. The whole
+protocol, what it defends against, and a checklist for services are in
+[`docs/PAIRING.md`](../docs/PAIRING.md). A service's side is a `PairingSession`, a state
+machine with no clock, randomness or storage of its own:
+
+```rust
+use keystone_core::{PairIssue, PairingSession};
+
+// pair/init, after a sign-in verified with Legacy::Reject. `random` is 48 fresh bytes.
+let issued = PairingSession::issue(
+    &PairIssue {
+        service: "Front desk",
+        origin: "https://desk.example.com",
+        relay: "wss://relay.example.com",
+        account: "visitor-0001",
+        init_key: &signed_in_key,
+        lifetime_secs: 120,
+    },
+    &random,
+    now,
+)?;
+let request = issued.request.sign(&desk)?;
+// Store issued.session under issued.pairing_id. Answer with the pairing id, the signed
+// request, and issued.claim_token, which is never stored and never logged.
+
+// pair/claim: the existing device hands in the new device's claim. Nothing is added yet.
+let claimed = session.claim(&claim_token, &claim, now, |key| key_is_on_any_account(key));
+
+// pair/confirm: the code the person typed, and a confirmation signed by the first device.
+let confirmed = session.confirm(&claim_token, &code, &confirm_sig, now);
+// On Ok: in one transaction delete the session and add confirmed.new_key to the account,
+// then send confirmed.event to the account's other devices.
+```
+
+After **every** call, accepted or refused, store the session again, or delete it once
+`session.is_closed()`: a refusal may have counted a failure, and the third ends the pairing.
+
+---
+
 ## Signed Credentials
 
 A credential is a signed record that describes a role or permission. Your platform signs it — the user holds it — anyone can verify it.

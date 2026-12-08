@@ -56,7 +56,7 @@ export type Pending =
 			kind: 'approve';
 			origin: string;
 			service: string;
-			purpose: Purpose;
+			purpose: Exclude<Purpose, 'pair'>;
 			payload: string | null;
 			serviceKey: string;
 			/** When this origin's key was first remembered; null the first time. */
@@ -274,7 +274,7 @@ export async function prepare(scan: Scan, pins: Pins, now?: number, policy: Poli
 		throw e;
 	}
 	const r = verified.request;
-	if ((r.purpose as string) === 'pair') throw new Refused(NO_PAIRING);
+	if (r.purpose === 'pair') throw new Refused(NO_PAIRING);
 	if (!PURPOSES.includes(r.purpose)) throw new Refused('Keystone does not know what this request is for');
 	if (typeof r.relay !== 'string' || typeof r.channel !== 'string') {
 		throw new Refused('This request does not say where to send the answer');
@@ -323,7 +323,9 @@ export async function contentToSign(p: Pending, pins: Pins, now?: number, policy
 	if (again.kind !== 'approve' || again.origin !== p.origin || again.relay !== p.relay || again.channel !== p.channel) {
 		throw new Refused('This service’s key changed; nothing was signed');
 	}
-	return { kind: 'approval', content: (await verifyRequest(p.signed, now)).approvalContent };
+	const content = (await verifyRequest(p.signed, now)).approvalContent;
+	if (content === null) throw new Refused(NO_PAIRING);
+	return { kind: 'approval', content };
 }
 
 /** Remember an origin's key the first time the person approves one of its requests. */

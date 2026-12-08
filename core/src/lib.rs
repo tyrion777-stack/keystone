@@ -6,6 +6,7 @@ pub mod identity;
 pub mod key;
 #[cfg(feature = "network")]
 pub mod network;
+pub mod pair;
 pub mod protocol;
 pub mod request;
 pub mod sign_in;
@@ -20,6 +21,11 @@ pub use identity::{
     passkey_challenge, signing_preimage,
 };
 pub use key::{Algorithm, PublicKey, key_fingerprint};
+pub use pair::{
+    DeviceAdded, IssuedPairing, PairConfirmed, PairExpected, PairIssue, PairRefusal, PairState,
+    PairingSession, VerifiedPairClaim, open_pair_envelope, pair_code, pair_confirm_content,
+    pair_content, seal_pair_claim, verify_pair_claim, verify_pair_confirm,
+};
 pub use request::{Purpose, ServiceRequest, VerifiedApproval, VerifiedRequest, verify_approval};
 pub use sign_in::{sign_in_content, verify_sign_in};
 pub use webauthn::{
