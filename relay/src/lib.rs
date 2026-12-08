@@ -6,6 +6,14 @@
 //!    `{"room": <32 hex>, "desktop_secret": <64 hex>, "phone_secret": <64 hex>, "expires_in": <s>}`.
 //!    Each secret is 256 bits from the operating system's CSPRNG. The desktop keeps its own
 //!    secret and puts `room` and `phone_secret` in the QR code.
+//!
+//!    The desktop may ask for the room's id: `POST /rooms` with the JSON body
+//!    `{"room": <exactly 32 lowercase hex>}` and nothing else in it. That is for an answer whose
+//!    place is already fixed, such as a pairing, where the service signs the channel before
+//!    the desktop reaches the relay. The answer is the same `201`, with that id and two fresh
+//!    secrets: the id alone still opens nothing. An id that is live, or that was asked for
+//!    before and has not yet expired (used or not), is refused with `409`; a body that is
+//!    not exactly that is refused with `400`. No body: the relay picks the id, as above.
 //! 2. Each side opens `GET /ws/{room}` and sends one text frame first:
 //!    `{"type":"ks_join","role":"desktop"|"phone","secret":<its secret>}`.
 //!    Secrets are compared in constant time.
@@ -16,6 +24,10 @@
 //!
 //! One desktop and one phone per room, one answer per room: a second of either is refused,
 //! and an answer is never replaced. A wrong secret is refused without using up the room.
+//!
+//! A room whose id the relay picked is forgotten once its desktop is done. A room whose id was
+//! asked for is kept until it expires, finished or not, so the id cannot be handed out twice;
+//! until then it counts toward the limits like any live room.
 //!
 //! Close codes: 1000 delivered; 1009 message too big; 4400 not a valid join or an unexpected
 //! frame; 4401 wrong secret; 4404 no such room (unknown or expired); 4408 timed out (idle
@@ -38,6 +50,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use axum::extract::{ConnectInfo, Path, State, WebSocketUpgrade};
 use axum::http::{header, HeaderValue, Method, StatusCode};
@@ -59,6 +72,8 @@ pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'
 
 const SECRET_BYTES: usize = 32;
 const ROOM_ID_BYTES: usize = 16;
+/// The largest body `POST /rooms` reads: `{"room":"<32 hex>"}` with room to spare.
+const MAX_ROOM_REQUEST_BYTES: usize = 128;
 
 /// Close codes the relay sends. See the crate docs.
 pub mod close {
@@ -226,6 +241,9 @@ struct Room {
     answer_tx: Option<oneshot::Sender<String>>,
     /// Taken by the desktop when it joins; `None` once a desktop has joined.
     answer_rx: Option<oneshot::Receiver<String>>,
+    /// The desktop asked for this id. Such a room stays until it expires, even when it is
+    /// finished, so its id is refused meanwhile.
+    asked: bool,
 }
 
 enum LegacyRoom {
@@ -266,6 +284,12 @@ impl Rooms {
             .filter(|r| matches!(r, LegacyRoom::Waiting { ip: i, .. } if *i == ip))
             .count();
         rooms + legacy
+    }
+
+    /// Whether `id` names anything that has not expired: a room, live or finished, or a
+    /// legacy room, waiting or used. Call after `purge`.
+    fn holds(&self, id: &str) -> bool {
+        self.rooms.contains_key(id) || self.legacy.contains_key(id)
     }
 
     fn total(&self) -> usize {
@@ -357,10 +381,47 @@ fn random<const N: usize>() -> Option<[u8; N]> {
     Some(b)
 }
 
+/// The body of a `POST /rooms` that asks for an id. Nothing else may be in it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoomRequest {
+    room: String,
+}
+
+/// An id a desktop may ask for: exactly what the relay would have made up itself.
+fn valid_requested_id(id: &str) -> bool {
+    id.len() == ROOM_ID_BYTES * 2 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The id `POST /rooms` asks for: `Ok(None)` for no body, `Err` for a body that is not
+/// exactly `{"room": <32 lowercase hex>}` or is too big to be.
+async fn requested_id(body: Body) -> Result<Option<String>, ()> {
+    let bytes = axum::body::to_bytes(body, MAX_ROOM_REQUEST_BYTES)
+        .await
+        .map_err(|_| ())?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    // An object and nothing else: serde would also read a struct from an array.
+    if bytes.first() != Some(&b'{') {
+        return Err(());
+    }
+    let asked: RoomRequest = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if valid_requested_id(&asked.room) {
+        Ok(Some(asked.room))
+    } else {
+        Err(())
+    }
+}
+
 async fn create_room(
     State(relay): State<Arc<Relay>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
 ) -> Response {
+    let Ok(asked) = requested_id(body).await else {
+        return (StatusCode::BAD_REQUEST, "bad room request").into_response();
+    };
     let (Some(desktop_secret), Some(phone_secret)) =
         (random::<SECRET_BYTES>(), random::<SECRET_BYTES>())
     else {
@@ -381,14 +442,23 @@ async fn create_room(
     if rooms.total() >= cfg.max_rooms {
         return (StatusCode::SERVICE_UNAVAILABLE, "relay is full").into_response();
     }
-    let id = loop {
-        let Some(bytes) = random::<ROOM_ID_BYTES>() else {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        };
-        let id = hex::encode(bytes);
-        if !rooms.rooms.contains_key(&id) && !rooms.legacy.contains_key(&id) {
-            break id;
+    // Checked after the limits, so a caller over its limit learns nothing about which ids
+    // are in use.
+    let was_asked = asked.is_some();
+    let id = match asked {
+        Some(id) if rooms.holds(&id) => {
+            return (StatusCode::CONFLICT, "room id is in use").into_response();
         }
+        Some(id) => id,
+        None => loop {
+            let Some(bytes) = random::<ROOM_ID_BYTES>() else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            let id = hex::encode(bytes);
+            if !rooms.holds(&id) {
+                break id;
+            }
+        },
     };
     let (tx, rx) = oneshot::channel();
     rooms.rooms.insert(
@@ -400,6 +470,7 @@ async fn create_room(
             phone_secret,
             answer_tx: Some(tx),
             answer_rx: Some(rx),
+            asked: was_asked,
         },
     );
     drop(rooms);
@@ -536,7 +607,11 @@ async fn joined_room(mut socket: WebSocket, id: String, relay: Arc<Relay>) {
         Ok(Claim::Phone(tx)) => answer(socket, tx, &relay).await,
         Ok(Claim::Desktop(rx, expires)) => {
             wait_for_answer(socket, rx, expires).await;
-            relay.rooms().rooms.remove(&id);
+            // An id the desktop asked for stays taken until it expires; expiry removes it.
+            let mut rooms = relay.rooms();
+            if rooms.rooms.get(&id).is_some_and(|r| !r.asked) {
+                rooms.rooms.remove(&id);
+            }
         }
     }
 }
