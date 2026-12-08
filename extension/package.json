@@ -5,9 +5,11 @@
   "scripts": {
     "wasm": "node ../wasm/build.mjs",
     "predev": "npm run wasm",
-    "dev": "vite build --watch",
+    "dev": "vite build --watch --mode development",
     "prebuild": "npm run wasm",
-    "build": "vite build",
+    "build": "vite build --mode production && node scripts/check-manifest.mjs dist/manifest.json",
+    "prebuild:dev": "npm run wasm",
+    "build:dev": "vite build --mode development",
     "pretest": "npm run wasm",
     "test": "vitest run",
     "pretypecheck": "npm run wasm",

@@ -1,5 +1,7 @@
 // Loads extension/dist into a real Chrome and checks what a web page can get signed.
-// Usage: npm run build, then
+// It needs the development build: the test page is http://localhost, which the
+// production manifest does not match (its content scripts run on https pages only).
+// Usage: npm run build:dev, then
 //   node e2e/signing.js <puppeteer-core dir> "$PWD/dist" "$PWD/node_modules"
 // Needs Chrome and puppeteer-core (npm install puppeteer-core@23.11.1, outside this repo).
 // Every signature is checked by keystone-core itself: the WebAssembly build in target/.

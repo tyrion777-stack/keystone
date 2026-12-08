@@ -5,8 +5,11 @@
 1. Build it:
    ```
    cd extension
-   npm run build
+   npm run build:dev
    ```
+   There are two builds (see "Builds" below). `npm run build:dev` also runs on
+   `http://localhost` and `http://127.0.0.1`, so you can test against a local page.
+   `npm run build` is the one that ships: https pages only.
 
 2. Load it in Chrome:
    - Go to `chrome://extensions`
@@ -15,7 +18,8 @@
 
 3. The Keystone icon appears in your toolbar. Click it, set up your key.
 
-4. Test the sign-in flow on a page that calls `window.keystone.signIn()`.
+4. Test the sign-in flow on a page that calls `window.keystone.signIn()` (an https
+   page, or a localhost page with the dev build).
    The challenge must be 16 to 64 bytes of lowercase hex. To test manually in the
    browser console:
    ```js
@@ -29,12 +33,35 @@
 ## After making code changes
 
 ```
-npm run build
+npm run build:dev
 ```
+
+or leave `npm run dev` running, which rebuilds the dev build on every save.
 
 Then in `chrome://extensions` → click the **refresh icon** on the Keystone card.
 
 The extension reloads immediately. No need to re-add it.
+
+---
+
+## Builds
+
+`manifest.config.ts` is the one manifest; `manifestFor(mode)` gives each build its own.
+
+| Script | Mode | Content scripts run on | Use |
+|---|---|---|---|
+| `npm run build` | production | `https://*/*` only | what ships, and what CI builds |
+| `npm run build:dev` | development | also `http://localhost/*`, `http://127.0.0.1/*` | local testing, `e2e/signing.js` |
+| `npm run dev` | development | as `build:dev` | rebuilds on every save |
+
+All three write to `dist/`, so check which one you built before loading or zipping it.
+
+`npm run build` ends with `scripts/check-manifest.mjs`, which fails the build if
+`dist/manifest.json` mentions `localhost` or `127.0.0.1`, or has a
+`web_accessible_resources` entry without `use_dynamic_url: true`. The build drops the
+`web_accessible_resources` that crxjs adds (`vite.config.ts`): the content scripts are
+injected by Chrome from the manifest and never fetched by URL, and a fixed URL would let
+any page probe for the extension.
 
 ---
 
@@ -66,10 +93,10 @@ accurate policy; until then there is no policy to publish.
 ## Publishing for the first time
 
 1. Set the version in both files (they must agree):
-   - `manifest.json` → `"version"` (this is what ships; `vite.config.ts` imports it)
+   - `manifest.config.ts` → `version` (this is what ships; `vite.config.ts` builds it)
    - `package.json` → `"version"`
 
-2. Build:
+2. Build (the production build; never zip a `build:dev` or `dev` output):
    ```
    npm run build
    ```
@@ -90,7 +117,7 @@ accurate policy; until then there is no policy to publish.
 
 ## Publishing an update
 
-1. Bump version in `manifest.json` and `package.json` — **required**, the
+1. Bump version in `manifest.config.ts` and `package.json` — **required**, the
    Store rejects uploads with the same version number.
 
 2. Build and zip:
@@ -143,6 +170,11 @@ src/requests.ts     Builds the only two texts the extension signs (sign-in
 
 src/signing-policy.ts  Checks a sign-in challenge (lowercase hex, 16 to 64
                     bytes) before any window opens.
+
+manifest.config.ts  The manifest: manifestFor(mode), production or development.
+
+scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
+                    a dev-only origin or a static-URL web-accessible resource.
 ```
 
 ---
@@ -175,9 +207,10 @@ src/signing-policy.ts  Checks a sign-in challenge (lowercase hex, 16 to 64
 - Pages reach the worker with three messages only, `GET_PUBKEY`,
   `SIGN_IN_REQUEST` and `APPROVE_REQUEST`. Setup, unlock and approving come
   from the extension's own pages; the worker ignores them from anywhere else.
-- `manifest.json` is the one manifest (`vite.config.ts` imports it). Its CSP
+- `manifest.config.ts` is the one manifest (`vite.config.ts` builds it). Its CSP
   allows `wasm-unsafe-eval`, which WebAssembly needs, and nothing else.
 - Tests: `npm test` (unit, against `test-vectors/`, through the WebAssembly
   build), and `e2e/signing.js`, which loads the built extension in Chrome and
-  checks every result with keystone-core. Building needs Rust:
-  `npm run build` first builds `../wasm` (`npm run wasm`).
+  checks every result with keystone-core (run it on `npm run build:dev`; its test page
+  is on localhost). Building needs Rust: `npm run build`, `npm run build:dev` and
+  `npm run dev` first build `../wasm` (`npm run wasm`).
