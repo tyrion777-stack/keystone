@@ -221,10 +221,11 @@ describe('what the app signs', () => {
 	const issued = signMessage(service, 'request', JSON.stringify({
 		kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
 		nonce: 'b2'.repeat(16), issued_at: NOW - 10, expires_at: NOW + 110,
+		relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00',
 	}));
 
 	it('an approval is signed as an approval, and core takes it with the old form refused', async () => {
-		const p = await prepare({ type: 'ks_request', request: issued, relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00' }, {}, NOW);
+		const p = await prepare({ type: 'ks_request', request: issued, relaySecret: 'ab'.repeat(32) }, {}, NOW);
 		const toSign = await contentToSign(p, {}, NOW);
 		expect(toSign.kind).toBe('approval');
 		const approval = signMessage(person, 'approval', toSign.content);

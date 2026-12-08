@@ -30,3 +30,6 @@ local.properties
 /content/
 /keystone_content/
 /other_content/
+
+# Scratch space for local tool runs (TMPDIR)
+/.tmp/
