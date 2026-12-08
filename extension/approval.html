@@ -93,8 +93,9 @@
 
     <div class="actions">
       <button class="btn btn-deny"    id="deny-btn">Deny</button>
-      <button class="btn btn-approve" id="approve-btn">Approve</button>
-      <button class="btn btn-forget"  id="forget-btn" hidden>Forget old key</button>
+      <!-- Disabled until approval.ts's gate has seen this window shown and focused for 1 s. -->
+      <button class="btn btn-approve" id="approve-btn" disabled>Approve</button>
+      <button class="btn btn-forget"  id="forget-btn" hidden disabled>Forget old key</button>
     </div>
     <div class="error" id="ap-error"></div>
   </div>

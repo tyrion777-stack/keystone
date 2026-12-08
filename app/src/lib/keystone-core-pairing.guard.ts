@@ -5,5 +5,5 @@ import { prepare, Refused } from './requests';
 import type { SignedMessage } from '../../../wasm/js/keystone-core';
 
 export async function GUARD(request: SignedMessage, now: number): Promise<void> {
-	await expect(prepare({ type: 'ks_request', request, relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00' }, {}, now)).rejects.toBeInstanceOf(Refused);
+	await expect(prepare({ type: 'ks_request', request, relaySecret: 'ab'.repeat(16) }, {}, now)).rejects.toBeInstanceOf(Refused);
 }

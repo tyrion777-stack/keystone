@@ -53,7 +53,11 @@ async function loadCore() {
     kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
     nonce: hex(16), issued_at: now() - 5, expires_at: now() + 120, ...over }));
 
-  const server = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><title>some site</title>'); });
+  // The page carries a third-party script, first in <head>, that records every message on the
+  // window bus, in both phases. Signed results must never reach it.
+  const thirdParty = `<script>window.__seen = [];
+    for (const capture of [true, false]) addEventListener('message', e => __seen.push(JSON.stringify(e.data) ?? String(e.data)), capture);</script>`;
+  const server = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>some site</title>${thirdParty}`); });
   await new Promise(r => server.listen(8766, '127.0.0.1', r));
 
   const browser = await puppeteer.launch({
@@ -79,8 +83,12 @@ async function loadCore() {
     const t = await browser.waitForTarget(t => t.url().includes('approval.html'), { timeout: 5000 });
     const w = await t.asPage();
     await w.waitForSelector('#content:not([hidden])');
+    await armed(w);
     return w;
   };
+  // Approve and Forget work only once the window has been shown and focused for 1 s
+  // (src/approval-gate.ts); a wrong password closes the gate for another second.
+  const armed = w => w.waitForFunction(() => !document.getElementById('approve-btn').disabled);
   const shown = (w, sel) => w.$eval(sel, e => !e.hidden);
   const textOf = (w, sel) => w.$eval(sel, e => e.textContent);
   const tryCall = (fn, arg) => page.evaluate((fn, arg) => window.keystone[fn](arg).then(r => r, e => ({ error: e.message })), fn, arg);
@@ -157,8 +165,17 @@ async function loadCore() {
   await w6.waitForFunction(() => document.getElementById('ap-error').textContent.includes('Wrong'));
   check(true, 'locked: wrong password refused');
   await w6.type('#ap-pw', 'correct horse');
+  await armed(w6);
   await w6.click('#approve-btn');
   check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2, legacy: 'reject' }).ok, 'locked sign-in verifies');
+
+  // 8. The third-party script on the page saw no signed result: nothing at all on the bus.
+  const seen = await page.evaluate(() => window.__seen);
+  check(seen.length === 0, `a third-party listener on the page sees no message (saw ${seen.length})`);
+  const signatures = [signIn, approval].map(s => s.signature);
+  check(!seen.some(m => signatures.some(sig => m.includes(sig))), 'no signature on the window bus');
+  const d = await page.evaluate(() => { const d = Object.getOwnPropertyDescriptor(window, 'keystone'); return { w: d.writable, c: d.configurable, f: Object.isFrozen(d.value) }; });
+  check(!d.w && !d.c && d.f, 'window.keystone is non-writable, non-configurable and frozen');
 
   console.log(results.join('\n'));
   await browser.close(); server.close();
