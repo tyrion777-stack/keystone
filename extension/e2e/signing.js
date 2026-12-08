@@ -75,8 +75,12 @@ async function loadCore() {
     const t = await browser.waitForTarget(t => t.url().includes('approval.html'), { timeout: 5000 });
     const w = await t.asPage();
     await w.waitForSelector('#content:not([hidden])');
+    await armed(w);
     return w;
   };
+  // Approve and Forget work only once the window has been shown and focused for 1 s
+  // (src/approval-gate.ts); a wrong password closes the gate for another second.
+  const armed = w => w.waitForFunction(() => !document.getElementById('approve-btn').disabled);
   const shown = (w, sel) => w.$eval(sel, e => !e.hidden);
   const textOf = (w, sel) => w.$eval(sel, e => e.textContent);
   const tryCall = (fn, arg) => page.evaluate((fn, arg) => window.keystone[fn](arg).then(r => r, e => ({ error: e.message })), fn, arg);
@@ -151,6 +155,7 @@ async function loadCore() {
   await w6.waitForFunction(() => document.getElementById('ap-error').textContent.includes('Wrong'));
   check(true, 'locked: wrong password refused');
   await w6.type('#ap-pw', 'correct horse');
+  await armed(w6);
   await w6.click('#approve-btn');
   check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2 }).ok, 'locked sign-in verifies');
 
