@@ -23,7 +23,7 @@ const T0 = 1_700_000_000_000;
 
 function record(over: Partial<RequestRecord> = {}): RequestRecord {
   return {
-    pending: { kind: 'sign-in', origin: 'https://desk.example.com', challenge: 'ab'.repeat(16), content: '{}' },
+    pending: { kind: 'sign-in', origin: 'https://desk.example.com', challenge: 'ab'.repeat(16) },
     origin: 'https://desk.example.com',
     tabId: 7,
     frameId: 0,
