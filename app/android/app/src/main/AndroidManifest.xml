@@ -22,6 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- The older scheme, which any app can claim. Release N only: removed in N+1 (1.3c). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -30,6 +31,22 @@
             </intent-filter>
 
         </activity>
+
+        <!-- The verified App Link: https://<link host>/sign, see docs/APP_LINKS.md. The host comes
+             from VITE_KEYSTONE_LINK_HOST at build time (build.gradle). Without it this alias is
+             disabled, so no https link opens the app and no host is hard-coded. -->
+        <activity-alias
+            android:name=".AppLinkActivity"
+            android:targetActivity=".MainActivity"
+            android:enabled="${keystoneLinksEnabled}"
+            android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${keystoneLinkHost}" android:path="/sign" />
+            </intent-filter>
+        </activity-alias>
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -2,16 +2,21 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { App } from '@capacitor/app';
+	import { parseIncomingUrl } from '$lib/links';
 
 	let { children } = $props();
 
+	// Only links $lib/links recognises (the https App Link on LINK_HOST, or keystone://sign)
+	// open the scan screen, which parses the same URL again and shows what it says or why it
+	// was refused. Anything else is ignored.
 	function handleDeepLink(url: string) {
+		let ours: boolean;
 		try {
-			const parsed = new URL(url);
-			if (parsed.hostname === 'sign') {
-				goto(`/scan?${parsed.searchParams.toString()}`);
-			}
-		} catch { /* not a valid keystone deep link */ }
+			ours = parseIncomingUrl(url) !== null;
+		} catch {
+			ours = true; // a Keystone link, but malformed: the scan screen says why
+		}
+		if (ours) goto(`/scan?link=${encodeURIComponent(url)}`);
 	}
 
 	onMount(async () => {
