@@ -191,8 +191,9 @@ The centre of the design above.
 - [x] Adding a device, in core: the pairing protocol of [`PAIRING.md`](PAIRING.md) replaces the
       `ks_add_device` flow, in which a photo of the QR code was enough to add a key. The
       reference is in `core/src/pair.rs` (`PairingSession`, claims, the code, the sealed
-      envelope) and in the WebAssembly interface. The extension and the app do not use it yet
-- [ ] The extension and the app pair by `PAIRING.md` and drop `ks_add_device`
+      envelope) and in the WebAssembly interface
+- [x] The app pairs by `PAIRING.md` as the new device (`ks_pair`) and refuses `ks_add_device`
+- [ ] The extension pairs by `PAIRING.md` as the existing device and drops `ks_add_device`
 - [ ] Pairing issues a device certificate
 - [ ] Adopting a passkey: a passkey-only identity (stage 2) gains a root, and the service's
       link moves from the passkey to the root in one signed step
