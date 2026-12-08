@@ -157,8 +157,10 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 ## Stage 4 — Relay
 
 Today the relay is a one-shot rendezvous: the desk asks for a room and gets a secret for each
-side, both sides join with their secret, the phone sends one message, the room closes. In
-memory, five minutes. It has per-IP room caps, a message size cap, an idle timeout, one answer
+side, both sides join with their secret, the phone sends one message, the room closes. The
+relay picks the room's id, unless the desk asks for one (32 lowercase hex): a pairing's room
+is named by its signed `pairing_id` (`docs/PAIRING.md`). An id asked for is never handed out
+twice while it lives, and the secrets are the relay's either way. In memory, five minutes. It has per-IP room caps, a message size cap, an idle timeout, one answer
 per room and CORS limited to listed origins (`relay/src/lib.rs` documents the protocol and
 settings). Enough for stages 2 and 3; not for step 4 of the loop.
 
