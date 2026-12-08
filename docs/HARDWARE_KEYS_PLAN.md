@@ -149,14 +149,16 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 
 ## Stage 4 — Relay
 
-Today the relay is a one-shot rendezvous: the desk opens a room, the phone sends one message,
-the room closes. In memory, no checks, five minutes. Enough for stages 2 and 3; not for step 4
-of the loop.
+Today the relay is a one-shot rendezvous: the desk asks for a room and gets a secret for each
+side, both sides join with their secret, the phone sends one message, the room closes. In
+memory, five minutes. It has per-IP room caps, a message size cap, an idle timeout, one answer
+per room and CORS limited to listed origins (`relay/src/lib.rs` documents the protocol and
+settings). Enough for stages 2 and 3; not for step 4 of the loop.
 
 | # | Needed | Why |
 |---|---|---|
 | 1 | Connections signed by a Keystone key | A public relay with no checks gets abused |
-| 2 | Rate, count, size and age limits per key and per IP | Same |
+| 2 | Rate, count, size and age limits per key and per IP (room count per IP, size and age: done) | Same |
 | 3 | Rooms carry messages both ways, more than one | "Approved, please wait" back to the phone |
 | 4 | Mailboxes addressed to a public key, held until collected, then deleted; an expiry | The recipient may be offline |
 | 5 | End-to-end encryption: hybrid X25519 + ML-KEM envelopes (see `RELAY_AND_ENCRYPTION_PLAN.md`) | The relay only ever holds ciphertext, and ciphertext recorded today must not open to a quantum computer later |

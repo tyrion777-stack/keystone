@@ -4,7 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Keystone Sign-in Demo</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -69,77 +68,10 @@
     <p class="value" id="res-pubkey"></p>
     <p class="label">Signature</p>
     <p class="value" id="res-sig"></p>
-    <button onclick="reset()">Sign in again</button>
+    <button id="again">Sign in again</button>
   </div>
 
-  <script>
-    const RELAY_WS = `ws://${location.host}/ws`;
-
-    let ws = null;
-
-    function uuid() {
-      return crypto.randomUUID();
-    }
-
-    function randomChallenge() {
-      const bytes = new Uint8Array(32);
-      crypto.getRandomValues(bytes);
-      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
-    }
-
-    function start() {
-      const requestId = uuid();
-      const challenge = randomChallenge();
-      const origin    = location.host || 'keystone-relay-demo';
-
-      const payload = JSON.stringify({
-        type:      'ks_sign',
-        challenge,
-        origin,
-        relay:     `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
-        requestId,
-      });
-
-      // Render QR
-      document.getElementById('qr').innerHTML = '';
-      new QRCode(document.getElementById('qr'), {
-        text: payload,
-        width: 228,
-        height: 228,
-        colorDark: '#000',
-        colorLight: '#fff',
-        correctLevel: QRCode.CorrectLevel.M,
-      });
-
-      document.getElementById('status').innerHTML =
-        '<span class="spinner"></span>Waiting for phone to scan…';
-      document.getElementById('result').classList.remove('show');
-
-      // Connect WebSocket and wait for signature
-      ws = new WebSocket(`${RELAY_WS}/${requestId}`);
-
-      ws.onmessage = (e) => {
-        const data = JSON.parse(e.data);
-        document.getElementById('res-pubkey').textContent = data.pubkey ?? '—';
-        document.getElementById('res-sig').textContent    = data.signature ?? '—';
-        document.getElementById('status').style.display   = 'none';
-        document.getElementById('result').classList.add('show');
-        ws.close();
-      };
-
-      ws.onerror = () => {
-        document.getElementById('status').textContent = 'Relay connection failed.';
-      };
-    }
-
-    function reset() {
-      if (ws) ws.close();
-      document.getElementById('result').classList.remove('show');
-      document.getElementById('status').style.display = '';
-      start();
-    }
-
-    start();
-  </script>
+  <script src="vendor/qrcode.min.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
