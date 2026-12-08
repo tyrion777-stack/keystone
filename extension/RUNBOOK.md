@@ -159,7 +159,7 @@ src/content.ts      Bridge between the page and the service worker.
                     in the manifest: it must be listening first.
 
 src/crypto.ts       All cryptographic operations: key encryption/decryption
-                    (PBKDF2 + AES-GCM), Ed25519 signing, Blake3 hashing.
+                    (Argon2id + AES-GCM), Ed25519 signing, Blake3 hashing.
 
 src/popup.ts        The toolbar popup: setup, unlock, lock, show pubkey.
 
@@ -191,8 +191,13 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
   and its answer comes back on it. Before the handshake, `window.keystone` calls
   reject with "Keystone not ready". Any script on the page can still call
   `window.keystone` itself and see that it exists.
-- At rest: key is PBKDF2-SHA256 (300k iterations) + AES-256-GCM encrypted
-  in `chrome.storage.local`.
+- At rest: key is Argon2id (64 MiB, 3 passes) + AES-256-GCM encrypted in
+  `chrome.storage.local`, as a v3 blob: `0x03 || salt(16) || nonce(12) || ct(48)`,
+  with the 29-byte header as the cipher's additional data.
+- Blobs from older builds (v1: PBKDF2, 76 bytes, no version byte; v2: `0x02`,
+  Argon2id, no additional data) are read once and rewritten as v3 on the next
+  unlock. The new blob is opened again before it replaces the old one. After
+  that `keyFormat: 3` is in storage and an older blob is refused.
 - In session: decrypted seed lives in `chrome.storage.session` for 30
   minutes after unlock, then requires password again.
 - `chrome.storage.session` is cleared automatically when the browser closes.
