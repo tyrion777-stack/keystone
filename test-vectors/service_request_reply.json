@@ -1,0 +1,1009 @@
+{
+  "description": "Signed service requests that say where the answer goes: `relay` (wss://, or ws:// to localhost or 127.0.0.1; lowercase host, optional port and path, no user info, query or fragment; at most 512 bytes) and `channel` (8 to 128 of A-Z a-z 0-9 _ -). Both or neither. Signed as kind `request`, over 'keystone/v1/' + kind + 0x00 + the Blake3 hex of the content, with OpenSSL Ed25519/P-256 and Python blake3, independently of the Rust verifier. Every implementation must agree on `valid` (old-form signatures accepted), on `valid_reject` (old form refused), and, where a case is valid, on `reply`: the relay and channel handed on, or null where the request has none.",
+  "cases": [
+    {
+      "name": "reply_valid",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "8833bc766f9c699b216ea14205c1e7a6e39fad83b1093887976c66e4dc257c85",
+        "signature": "fe653612c8b8c7a3e84b42f41dfdfdf467d34386d077d646629910e0d51fb7e2e8a71dcf1312c5b4650381470f29abe5b4197829070ab172bc9de831bbf5db03"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_absent",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110}",
+        "content_hash": "afaea6990919713d709e095dbf045ef8d10f11a17e9edf08cbba36fc784d6785",
+        "signature": "2dc95ffd778a8cc770deac8f21bf88d6ef0ee24e1849c610c7869769b4b6346dc914d62f6a55692924883b28d2d54e86b0398fb59f19b6e8883a5c1c11df5e0e"
+      },
+      "valid_reject": true,
+      "note": "No reply fields: exactly a request from before they existed.",
+      "reply": null
+    },
+    {
+      "name": "reply_relay_with_port_and_path",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com:8443/ws\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "ebc96c1d407ac2d3aa7dbd7f9c20f3756b8eef185946c100e279e1aa686d7c53",
+        "signature": "a398ef64362804635aa907ef71dc137f969dbf1f61af058b04a3d43b52aac27b1709fce58f8c103604e25db4c2d5d3ba6aa85c8cb2c7b0f165815e1bcd7c1300"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com:8443/ws",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_deep_path",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/a/b_c/d-e.f~g\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "46b48936357902ab87968d4a633fe9ae2727425383f6fea277365bbf717c0e96",
+        "signature": "eb3337248f46a58b87e237d847687fca0ca0218cf5025ecf99f4623ed726657a90aba69bbab12e31eca5c23df65520ba11a79342198b140a78782a9bd7179209"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com/a/b_c/d-e.f~g",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_localhost",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhost\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "6963dba1aa2367f84d2dc3d7a95e89d9966910d35870c119f9bfc04b33a5aa1d",
+        "signature": "211308e1ab73efd0493581401c6d8217114334ed7dfe21cc99a68915deb996cdaf53765037be71716a6a46c8efd4712db58650c2f2f57ae34e3580431476da08"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "ws://localhost",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_localhost_port",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhost:8765/ws\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "1d9ddc468e121f8652c76e3befcaf53fc2ff06a900b733e5350946e9973a73a9",
+        "signature": "125546405c5d58e58a858457f0b48b902f126705fe319f48a41a2b6dd5e3a69a621f130ce47fedab8a234253166a0615eb1f403ab6abcb6fb3242d9ef573280b"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "ws://localhost:8765/ws",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_loopback",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://127.0.0.1:8765\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "b44f942d6e7316bafddf217e7ebe4035da2b6368b6c5874e20c77fcafa4f7d59",
+        "signature": "a0890d287ec20a9097a2e639fc8fe3191bba9a8c4210a7e9fd9881ba6eceffc2bac0b92637221aa6715e13f9f0ad9afcebf72c5cd4c9efdaca3a7d20b19ab608"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "ws://127.0.0.1:8765",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_wss_localhost",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://localhost:8765\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "5a5ac1a1ce6e64626753ceecdfb9c3698926b583a21ebe2f357e5560145fba27",
+        "signature": "fab60850d1a7917af5b4161f1020aea4a96ffd4e277c2a587a2e57f378f5e914f9398b50f351d3ce1472531c80cb0e6aae1caff4db8b89fc8ef928e566387907"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://localhost:8765",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_512_bytes",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "df0d105d20b3c46f2029553bab09a9283c0140e5db761998b52dc392d4d79dad",
+        "signature": "ffc6933506bcd52ebf97cbf463c01d5dbadc7a8d5334a0cc95f2135594e6f38cacc9b3c2efb52ad9eb6d9966a21ceeacf2b757c4c7b20ccc5588f52fbf1f0004"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_channel_8",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"Ab0_-xyz\"}",
+        "content_hash": "b17deb8fac1f351222d5f21a22f2f6ba832c3277b1bb56ea55f7d2986cdf6ca6",
+        "signature": "2e3b0d18cedf889de6dc6b804ced8884dac9766ce5283e2d40ab8127b427d609f9021d940fa293e5839054f697b37ed154041f42b1f2cbfe4e879bc12b48010b"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "Ab0_-xyz"
+      }
+    },
+    {
+      "name": "reply_channel_128",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+        "content_hash": "d426c1037616d9ce3b79b56b7eb06c1a330e9825650bd9993476d72ae4d04339",
+        "signature": "ba383ab377d7d8b342574ea495e425045f09cb778c3b2913b1eeeea3d82602c28c5486bc2ade16ad09a5e4c2f85e7a6f43de3cb65d20b68a29b913e9edadb008"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    {
+      "name": "reply_with_sign_payload",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"sign\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"payload\":\"I confirm my address is unchanged.\",\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "6947dd832dfcd4e7d2920ecd4210c29ee03bae805a0d46752dceb48d1aa6eb69",
+        "signature": "29af70bf97c86d67ccbab7f66d49b60513210e312840f4e4a398bd5360b1472dfe2fae2da4b52de32ed95dc26f149595c2910b0bcd512ba2177a183c7261e20f"
+      },
+      "valid_reject": true,
+      "note": "The order keystone-core writes: payload, relay, channel.",
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_p256_service_key",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "p256:038ffb7a2eaeaaf7931c1fb21192b737b39290fec6f055df4a35fd5e55c87a94ce",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "8833bc766f9c699b216ea14205c1e7a6e39fad83b1093887976c66e4dc257c85",
+        "signature": "b1cba99f0b46216797234f601fc7c0cc903537e6843a74d35744a837a65b57ee2eeed77d46a0845ede347e7ea06b7888ffd250d654ea5aa1ebc949a0ecf21d78"
+      },
+      "valid_reject": true,
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_fields_first",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"channel\":\"c0ffee00c0ffee00\",\"relay\":\"wss://relay.example.com\",\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110}",
+        "content_hash": "8562c1412a1e40151b380df33c3b37aeb68d830ddd09e8c37cf43e6c6570c6e3",
+        "signature": "b2808ea4001f78a28276050549f028f8c7a28e5aedd856e48108e7d105aea08fde3b85c96cdf394610b3d57a6f9389ea39e5f4814aff80252d7df0de1f750c02"
+      },
+      "valid_reject": true,
+      "note": "Field order is free; the signature covers the bytes as sent.",
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_legacy_form",
+      "kind": "request",
+      "valid": true,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "8833bc766f9c699b216ea14205c1e7a6e39fad83b1093887976c66e4dc257c85",
+        "signature": "baaf0a1f74a1c4ee4b4d7da8c19f07b7fbf7d991d989e8e36b0927a508d71f381f48cbcf2015567c276b6fbc1254d292e0cde8f1119e48592bd7a975a442f901"
+      },
+      "valid_reject": false,
+      "note": "Signed over the Blake3 hex alone, as before domain separation.",
+      "reply": {
+        "relay": "wss://relay.example.com",
+        "channel": "c0ffee00c0ffee00"
+      }
+    },
+    {
+      "name": "reply_relay_without_channel",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\"}",
+        "content_hash": "8cf065f51a3395f31f4da41dd16ea65f6bf1e7c079a217c9ddcc0379d3a20da3",
+        "signature": "d1f2eb3a7047850c07aa98e9614b133b42bd710cf5d4c1db090b8bc80aad4d03395e4edc21e616dbb74b8ca91e970c7a2ce4f023114a290cf0ef376c87e1d206"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_without_relay",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "e79bb2a6106098e2c8d69a564701a7d8359a03274f25c4d16f3609ef1f91810f",
+        "signature": "9c8ad996f673fc16bc430044746b44355b4d6424572a3767ad8535c247b2c2811de0924571f0685da05e71a072ecc03e8c16a6388bf985ad0db052e961f84a0a"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_null_fields",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":null,\"channel\":null}",
+        "content_hash": "c8ea3b73591803c615fbccab49d2feab192893398f37af9035c7b8d354288302",
+        "signature": "f95ff5af0c69186938477d8f02706a95ffbb40b1424f11874f4a0a6ddba4ef63fb2a97d94f3291b5a314a7b9c5a8e2005c6678ba567efccf54e0682550bfd806"
+      },
+      "valid_reject": false,
+      "note": "A field is a string or is left out; null is neither."
+    },
+    {
+      "name": "reply_relay_null",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"channel\":\"c0ffee00c0ffee00\",\"relay\":null}",
+        "content_hash": "ecf42ebad75e352fad768b01ba7d865519ba718817b1b9fe1dfeea446cdbe9b5",
+        "signature": "4cc42b3b57c0b214ca75c83feda106a78c5183cca10f6847fea5038c0a319cf3c587d29b4dcfc96724fae7e906609a44c8104a943e9266c8b7d1893fe80d7d01"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_not_a_string",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":1,\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "f46e2efec4e955f4141ad8b628aadddd1f46d5ef4187698e4fd49e1cff2587d5",
+        "signature": "0c3b9c4c52d7ec5a2b420681033d5d347a9e80f9cdd473a6312b52f51286e1833b685c5240668b2af5cec588dfe038a0d54b7c03c71bc761af532e74a149a408"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_not_a_string",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":1234567890}",
+        "content_hash": "766eddfb338e3c3e8dcd41d1dde9ae66b0274a0f2fc1a84e31cd80026037d2e6",
+        "signature": "bac8ecd37676e3cd4a03355e62336efb84a34bc0d52c80a999924e3fc673cfc2e880addf87445e8313201a2dbfa7ef677e001593df8e939be7148115b323e20a"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_duplicate_relay",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\",\"relay\":\"wss://other.example.com\"}",
+        "content_hash": "09166bc2cd52b92af6432ab388354ae971b542bce5b3369dfa7d3f5a05ce4e25",
+        "signature": "32181765b4e90da24766c0d10d8129f1f4daa00711e00d3edc5841ba22137a36c50550f1864e3e0cd8cc2cf653e7b22c2a8842bd1cfd338f2096b10ef26a9a0b"
+      },
+      "valid_reject": false,
+      "note": "A second relay must not override the first."
+    },
+    {
+      "name": "reply_relay_ws_remote",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "1b0aadcf4f6abbfca0cdf06008a598c3668676c8ff317cf8f5e64737fe5643ca",
+        "signature": "e61e0df2d768085346858d5992aa0877ca1d936ee139d4b89546bf9726832ff4373f0dbbb53961fa9c2d32adee1f4777e3189ca2659452e777a0de89ea3b1a06"
+      },
+      "valid_reject": false,
+      "note": "Unencrypted is for this machine only."
+    },
+    {
+      "name": "reply_relay_ws_localhost_as_subdomain",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhost.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "524a5b2459674e0845803d5d46198ef2757e557f9f831fafe5752aa06bffb9ed",
+        "signature": "a27a7ae0eaeffa8676897c1191420c6f30ab3993fc654d6c5b4de16ca89175571f555a488457b62ab65a0ed8a668924c22c51938524c6af682dba8866c5d8304"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_ws_localhost_as_prefix",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhostx\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "9fbc782b580a897a3be4b740201a758c752ec1b2579435ee718636daadaa30d7",
+        "signature": "597d3ca4961b0b575c7e9146009b23d0418bf146b95a45a84dc406c95e7582e9ecf663475ebd339d41aefe474278f39416c2fd87150c7d2ed93ddcedad0dc90d"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_ws_loopback_as_subdomain",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://127.0.0.1.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "a098c20cd4391b94d309508d0f0d1159a0aa69f01515ba37fdbcb3f923695ef2",
+        "signature": "ee02f7a3f179303346a8aefba4a3cbcc168e24ba0a938b8cf596878733cdc4d5f317633b98f4c1a725528af1f32c977a4351498fabdaed3c1b3dffbd4550e40d"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_ws_other_loopback",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://127.0.0.2\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "bfe543190b3b11dd693f42c541933b4a54f29e03339e5ba9073c604a1dda8d92",
+        "signature": "5fc0d499c02a0ff9f88a3dcc71beff2c10060a3f1287163f665ab4f50ca436443a28852ba6c933cc322095046d0db3e2b5bbcc975a8644e5964752c64f78a106"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_ws_loopback_as_prefix",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://127.0.0.10\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "009784d28530131f02ed6bcfab6936c46492f7ec3f1b1b94c4ddb7782d328fe3",
+        "signature": "2a861d8c7fc881d324598c908e4e2355161e84842bf37a2157155c00d1521ba51705f98c7f0d5b024187691226e52c28ee83437a803b20d422aca0ae3fb99b09"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_user_info",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://user@relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "0d6d7874cfd12c3d4932c6f5c11ef95c62bc2220a5e2e97c3ab26591fce2bf68",
+        "signature": "5121372c37961458af9180de3db46c14cbb1b35fe06d098b23cdeae296bd43fffd3b6ddc7b87a98fd1345897719560738414d54f9b50d08994bbab78deab110d"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_user_info_with_password",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://user:pass@relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "b69b5d1ff9438b1ef0e817c9dbee6fba27a59fd938f1d221c2b38d73f46222b5",
+        "signature": "eb013dec035719cb0ce8780d07d99c68fe5420e4aaf1541c0994b00cc9abaec73f03643817ba4d990becbbe851c6dbee448b26b2ecad2aa71157d6fe0840ee01"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_host_as_user_info",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com@evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "db7de030bbf48b966b07a25e216a42bc0a32dd47333d8c79e4d7a037c83ff6f8",
+        "signature": "ef595c99f497cd2a05b37bff7d5be95d076446373c1906ce58ed18b67a642a84b4b9772f13fe020d628439f56bbe057e3b9d15ea35547aac052bb80ecdf9bf0c"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_localhost_as_user_info",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhost@evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "ec747026c5da384eb594fb9b914f90350577fef6a26c6d4cd2243767b7d39872",
+        "signature": "d48f4a89d181a3fb7ec032af25a650f453ba8ffac81ca0f8c84f1d0b9e59b995f85dbb3af1910688236dfb95cf917fa814503e3aa2eb8c880e68b2893dce5b00"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_localhost_port_as_user_info",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://localhost:8765@evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "214914bef69cbbf3e04b37345b8641121316d4c5273f76317949464bea3f3921",
+        "signature": "c1968c864f58d06ec9377698b70998b110c16dc8d836751acfc97b5ac385dbcf8532b6af4dc7ba17d9290d710eb7dbecaae494275c3730fd3deba71deb843104"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_user_info_in_path",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/@evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "9fc8dccc3d3fdc4619f10e0f7294f4b2d420ca3f30bf78ad25134af343443c9c",
+        "signature": "e053f777de80a3d32a57a460341253b7dc7277f1fa7f1965ad173685df448be6e9cd439d35eff222b6bf7798026bc2ad4ce9aaa1e8de3ec29327e5e191148808"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_too_long",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "c3f43d08aa964b08728a47b3c526f02351ae97bf0f4a9648e76eff83a50c3a49",
+        "signature": "eff3854c0f7697e0b53d5e58a954cd341d367cf42390f4e928bde89f737ffdce2520f0ed5855e8ae26c8a9fdd328ac78f7b4cbe915c211f0af1915b095378a0a"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_empty",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "4c240a61045675dbea3f565582346392177a46035825834bd15ef7129473e131",
+        "signature": "56681d0cd9376a944c9677d2a6f8d6a05cef186d148d9bd2182763800517d8e3632663f68e007f4fdafdcc90cb1369b90c90c443b6b4a78f8f068e20fb85d30a"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_no_host",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "6031016147926b3f5399f783cf2f77978a7a20bb20f8f81f3a9b9af946bbd89a",
+        "signature": "23c54f801a1583b0afc5a40b96410642cabd10053761bc415bcd3fb856a7a460ce71e8ef94566adc0a33a43bd80fe4aaaaa54ab1710119941f72144f9d3cf401"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_no_host_with_port",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://:443\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "60cfe8d20a2300509a18b4cb792ac50a1f6265c4ed46527479b96c9dc2e90701",
+        "signature": "af0debce4f85ab814a5ed44c5cbb97a3157bdb49f7e8ecdbbc88fa8952021f306dfd8fea8e78f7b374b2b6baff28f2e6ac92390cd4ac5273e698d7d1b0874f0a"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_no_scheme",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "f55162fc694dfae8cebbe132b4ec4d7d4ca7d515259723af70bd2b72117a1f45",
+        "signature": "6222836a78866627f6d4f1cae5c05b72d56db4aa33d0cc9a5c37d9e71d95dd08f0922067d8b5eccf1460b3e800129c18ea2d361c9431c3c772c5b4d91c37c30b"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_https",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"https://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "db0d9ce2b3af3135d97c9c4fa47d8bd290a345f38155c4e4f7532d1aed21a255",
+        "signature": "24551da0c0dbf631d8889e4afd297c0c2b74f96d4eaa7fc5757a02f66456c26c5768b8a4bff3af4a2bcbfd2291f926eb16329504a1e966609f051c9a71789900"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_scheme_uppercase",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"WSS://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "bb0b2056106f1157121b7e87b69b5a44463154ea859d7e8004fefca12d10110a",
+        "signature": "ef0a40ef8f8e6d6c07edffb95d7dd43c6d32c42c6bc45db6faccd885da1aa727a83ffc94696c861ca7165a7acd98c6cf3da8649b3e11e578b04f20e863dbb001"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_host_uppercase",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://Relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "c6cd009789f55d2352ffb04de14cfa7ee80126dc1e645e20263486dd4d79de46",
+        "signature": "5fbce5f26b9452bb12c5ad81739a6d10d769c2ed63cb0caca05c4079cb6504578f993537f383d40cc44898ed4f3f17d8fd52e54b6d5ad2699ece979833474d07"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_one_slash",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss:/relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "cac212ac1c87158ac3a32654cd0be3a05ba3bfca63ca1b9bd0f29298c3c763ed",
+        "signature": "a5da5b92b97d777c66e582cd2deadd2d6e9ab73b1ec0b420d6f42f5b94a41449bffb8655060f7d2d3045dde2118c19e03f89356c6273d3acbb3e89900f684c03"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_bad_port",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com:99999\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "e8f9b9f8821a7c5914eca4d4dfb5cfef7e6fcd8fda283097e8ceeac6ef15323b",
+        "signature": "21f03c3ce9f126c6ce2bbd9df5fddea877650947e7bfd319db76694d3a02e8fb5ed69cd18a90c9b0b2d4cdcfa577f5b6cb7119077918c989ee032d58e5796e08"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_empty_port",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com:\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "cab2b921a0555f07f98f194d08128b6ef533904e67fd41e2a957100fed25ab00",
+        "signature": "ac0d205e3d0f447eac65eb54db34303adde7e8a3cfe14967f22075269fbd5083feda9b9e06f5856d74448df1b1efaed794cdcc33b08bc292d8fbfae48799a709"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_port_leading_zero",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com:0443\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "98738b08942d258ee7f32350eef635ca5af63a39cb9cdaf7792f3f77d1447e72",
+        "signature": "f085d8ea0dba2ec35e5ef193bfd1a8a4ca9a47f66809ed5e60e588ef342ed9d3c6e0d13ff670fdfff5f2a005a1ba10c03bb867f5c9640ea192343cd40e75b20f"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_ipv6",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws://[::1]:8765\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "d109d72b494f685f0d96db3849223d89804f6e8286548ad2c466e70ceb5db804",
+        "signature": "3810883d568ce05f5cd00e5c1a5108147d365a0f2c740ab4150c9b655c45b0347613c0289c287a9d1983f42f22d5a010a4858c677e007b2ee9eedd5dba902803"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_trailing_slash",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "bb2ce546094ddd22367b1c8c7d355aba2625470ca7319ad0ae871178b005a304",
+        "signature": "0c2ef8aaf73ae902960fe9c7e333134648579097dd46ae2fcc3bb9f7c57355841a7705f2c3d3bfe8ac68cdf6a353a51292fb5f08e2a0d6fdfc2683615bf9f800"
+      },
+      "valid_reject": false,
+      "note": "The channel is added after one slash, so the relay may not end in one."
+    },
+    {
+      "name": "reply_relay_path_trailing_slash",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/ws/\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "9287b8e4b2239b92a32770bc727331830861b17b0c89d7e0bc6c8222782a6b79",
+        "signature": "198c708621f025d94268381ca2098a5a3e0ec1a194e2c9192d23ed37d35a742e3be07693ab08ef60b05c76b32195444619d111c905eac9b76487906c8595c801"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_empty_segment",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com//ws\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "c62953887c02caf0501aa3b24dd3c907a8ebb04adc3178a5d7bac327f75aafaf",
+        "signature": "12fc2f5ae931b205faeeb9021dd2f335018aa66f4faf8f5336661bd200bf47720ce3e189962c196831f437ae98cba9d5580ca73c3de6096b92514e77ee39e909"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_dot_segment",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/ws/../admin\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "4d89ecddfa7a8f1400f4978b084cae7a853b6a6a4d2a7b879cdaab3df4cef3ce",
+        "signature": "80f6acdde35608a5cfc7500b3c1b581a4e46ec1a9305418e4c6b0c05ae4ca72810493cb99fe92ffd7da756c8c30f74a05fa9bb2262190d1145c3f2054a1c6508"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_single_dot_segment",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/./ws\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "16e65b3227cb93f631f6edce371d225e198a15ef0136429a6b77b5567f8b032a",
+        "signature": "1f594dafb58b37d8ba1df7bf9c5b551e0de9089d52514d66e74fc2025b01bf8e23bfe8b35e1fe3932122702245c4d042fe74b51d22c1a64a3ea0c09c3134f20b"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_query",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/ws?room=1\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "40f4e086534a82bde36db0bc5c52f923e4fc913818c579e1912fd43b25bd0e40",
+        "signature": "c7081cbcd35646801547478947bfedb8feea1a9140b3a2b2ddabb4552a893cb3e7e4b0e21ca9d23026ff1ff4655c8bc646b583b1738b0afc50ac249f4f7ed002"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_fragment",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/ws#x\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "24a17c9b4a0ead447ada4c5e5e59c384ea100d009016176451c93923e612ae40",
+        "signature": "ec08b8013bcf1981c7f25277a854d544978a094ea7138b5610ffd15e9dd07526f6533c3fea503ac53ef856d201e1b886f6d7342e88910bfae0be1393fe3b9905"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_percent",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com/%2e%2e\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "5a233e60c47dfe1e6d798a5e74b529107c3788f6d5a9b6ea8389409bd22224a5",
+        "signature": "b311f0a29240bbbee61a4dfaba96832ef72827b27da96930d44876eda239a07df87f82a596aedf0c97846eec7b00a9b7be410078c40a9665bdfa7d5b19539c06"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_backslash",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\\\\@evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "af3bf524f791c55d761731f7d354c6ed2aeebbdb4c5c4f2112b9565f9c43df4a",
+        "signature": "9b90729c892b1b0b00f7945234d839a7b71ebffe7d85303a39a4f86467c15ece912311d7f9280ac329d9ded07aabe570e2acb72f3b79551b10a9d2d892aa650c"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_space",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com /ws\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "7ef7539164eef0be739344ddb4d0db757dd55f24870ae15882b55a6b7e4cbf97",
+        "signature": "20e342ad63d5bbcee0a88a485ff318b71e33e8ef0023c9f1290167fd91d08b313c92d779f98ccde4a1b213ae4a346501c32735614b6ab7c5058b603e1599ea0e"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_newline",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\\n\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "880685b74290a9de60274ac292a470652a15a5e49f5f09ee85023271b1ff7042",
+        "signature": "f0abf0167712bc0ebeeefb8e996e3fb61a68fca2e2d7e6eb50df605619c75f0f74904502c0278470d23b3f63708b0466d44ef6e85074b7e5247f7a857cf8e909"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_tab_in_scheme",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"ws\\ts://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "6b151db1e0d4827d70d7e48e67c3abfcddc455701204220345182b359c093271",
+        "signature": "3ca3d872859a97b93f52cd557b2bbbb81c238a59b22f6d18ee2a978a85b77cd64d23d1cca6804d4007408243a41b13cec607cd0fe47e4d95d0b85627458a3207"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_relay_not_ascii",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://r\\u0435lay.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "26dc3dba6e2cbb39c899b8656c8688a553c400f6fec71f5f0dec225369011ebb",
+        "signature": "5ba56fc090ffad0331de6e1dd429ff6002059df9a51d925799f3ab21c73b7346612954ce4786073b757443ada33733e658767e944c338b984f5af000c9b5bf09"
+      },
+      "valid_reject": false,
+      "note": "The second letter is Cyrillic."
+    },
+    {
+      "name": "reply_channel_empty",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"\"}",
+        "content_hash": "281ff566124d73c5273b324dcce46e551c4cf6391e9e9dd095fbdd25e7edb8a1",
+        "signature": "f66277d2d43f7bdd1d61c62b5ba9d033b78a169355c30d418242a535ca12bb233e94f8ed8aa2245fe456ef7d47e064cd72e456d768e02648d68c1b11ea50b209"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_7",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee0\"}",
+        "content_hash": "3865310bdd492037dc8d0b7bac5d3ecbe71806de6c59699ebad5a12c5485d2ca",
+        "signature": "db05f1acd5592e54672c20cb22ee1a15ad8c6a6beb9ebf47b22daae7ae318e0792948e1e5e45e73b86f2720c5e618c2aaf72982c04855332577012518ff6360c"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_129",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+        "content_hash": "9835d95749e47664d85dacf8059fbc79056c8b118eea7234e4ada59d565c66bc",
+        "signature": "6fdd172026e486ff8c2a40d8eac5fabdccb07dd88610e4a07966000e8f2bc049d5e365135d4b452de3aa5d4768bb018d8090194c7723408f21ee817833aecb09"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_slash",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00/c0ffee00\"}",
+        "content_hash": "49408affd58736849d51f57d2748a30556e9bc183c85a46a3e047bb8ec37bdcb",
+        "signature": "2cc96f5d9ae7a5fbd6af84087cb5c4683162439a6cc8ff52d7941068177710ae7fc227b718982b556d5b00562c3eb3012fcedf79942e90a16f81b39ef1fbf604"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_dots",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"../../admin\"}",
+        "content_hash": "4bed01bbae3a8a983bc504f6286aa5f820dffb57047d6b3a02f25a32151b1511",
+        "signature": "6a2c463c752526f6bffcba5e6b7818ee538c79145889acc146adf4cfa8cff4eb724b438fb0da11a850fff620d26a9ae357f90082d06d2efb129552e4a171bf02"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_space",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00 c0ffee00\"}",
+        "content_hash": "abe922c917728408f16bc379370ab669ed4eaa992caa25127b0de821ad4f25c5",
+        "signature": "c09ab2f74f037082b667a1fb8c45c74eeae2d4e31e2d9e175e7b189f9714abb7e0bd4d3c2504bff3cd25f9c89db7163f3af01556dd633c2d4ab9202cf78fee0d"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_query",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00?x=1\"}",
+        "content_hash": "328715bb0a29d31f29ec02fbd636fc9489fb1a19b0de80aa016cbfba5fd80b24",
+        "signature": "008a997689cff1080090bb0de0dcfb87783cc4ebc96e74b4180ef52ef238e2fa21c6fff4fea62040f5b6b21d95549836978749bf2dad8b7e9e3359b821254b06"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_percent",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00%2f\"}",
+        "content_hash": "76abb2d8b85cdd43bc083d0dc7700be016056b67da93e92509c08dd6616ca986",
+        "signature": "b23565dc62a1ed30d9b9c91d75e1abbbcdb73a3c5c4b8beb517c356b7cf77a3ae57d1f75fb404c4eb7e443976592aab69c9a3efa1f05613fd9ee929ae2282302"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_channel_trailing_newline",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00c0ffee00\\n\"}",
+        "content_hash": "561c74e1bc7b174e0a8a619da4e8fc42c82a973a7ff008883d03845f4ccbd1b1",
+        "signature": "b103a2296fefc4f4c8d19a71e21ac451e7d360d6e9d6e951b08acf90c72e068429ccbb386524468eb5740e3a0aecb2a332cf7ca22ae45f8b3330dc54fef09309"
+      },
+      "valid_reject": false,
+      "note": "A `$` in a regular expression may match before a final newline; this must not pass."
+    },
+    {
+      "name": "reply_channel_not_ascii",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://relay.example.com\",\"channel\":\"c0ffee00\\u00e9\"}",
+        "content_hash": "1a36208be29bd70a518a798acc8cf6d969cfbfd9565497cff9ebfd12ff0beeb4",
+        "signature": "2285f12d94a2e87522b936383f2bcf007afde3a450e35a03b9cbe4911d4581ab47fabbbc25d702aa9158d27b026d3b65691003ea23ca28299cdc80d2c0485808"
+      },
+      "valid_reject": false
+    },
+    {
+      "name": "reply_added_after_signing",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "afaea6990919713d709e095dbf045ef8d10f11a17e9edf08cbba36fc784d6785",
+        "signature": "2dc95ffd778a8cc770deac8f21bf88d6ef0ee24e1849c610c7869769b4b6346dc914d62f6a55692924883b28d2d54e86b0398fb59f19b6e8883a5c1c11df5e0e"
+      },
+      "valid_reject": false,
+      "note": "Reply fields count only inside what the service signed."
+    },
+    {
+      "name": "reply_relay_changed_after_signing",
+      "kind": "request",
+      "valid": false,
+      "now": 1800000000,
+      "signed": {
+        "author": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "content": "{\"kind\":\"keystone.request\",\"v\":1,\"service\":\"Front desk\",\"origin\":\"https://desk.example.com\",\"purpose\":\"check-in\",\"nonce\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"issued_at\":1799999990,\"expires_at\":1800000110,\"relay\":\"wss://evil.example.com\",\"channel\":\"c0ffee00c0ffee00\"}",
+        "content_hash": "8833bc766f9c699b216ea14205c1e7a6e39fad83b1093887976c66e4dc257c85",
+        "signature": "fe653612c8b8c7a3e84b42f41dfdfdf467d34386d077d646629910e0d51fb7e2e8a71dcf1312c5b4650381470f29abe5b4197829070ab172bc9de831bbf5db03"
+      },
+      "valid_reject": false
+    }
+  ]
+}

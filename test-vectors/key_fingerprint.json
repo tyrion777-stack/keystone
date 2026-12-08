@@ -1,0 +1,126 @@
+{
+  "description": "Key fingerprints: the short form of a public key that a person compares by eye. f = blake3('keystone/v1/key-fingerprint' + 0x00 + the key's wire form as UTF-8); the fingerprint is the lowercase hex of the first 10 bytes of f, in 5 groups of 4 joined by single spaces. `key` is what is given; `wire` is the one wire spelling of that key; `preimage_hex` is the hashed bytes. Made with Python blake3 and OpenSSL, independently of the Rust code. Every implementation must agree on `valid` (whether `key` is a key in wire form) and on `fingerprint`.",
+  "cases": [
+    {
+      "name": "ed25519_service",
+      "valid": true,
+      "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+      "wire": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e740030623531336164396234393234303135636130393032656430373930343464336163356462656332333036663036393438633130646138656236653339663264",
+      "fingerprint": "2563 cb3f 89f7 31be 4116"
+    },
+    {
+      "name": "ed25519_person",
+      "valid": true,
+      "key": "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a",
+      "wire": "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e740039316132386130623734333831353933613464393436393537393230383932366166633861643832633838333962373634343335396239656261396134623361",
+      "fingerprint": "2a16 c625 25f3 254e 7f24"
+    },
+    {
+      "name": "ed25519_other",
+      "valid": true,
+      "key": "0beef5a9e679e6a3e134fe27837bff32c7cb5f5d44ea09bcb0e542bad6a4c0cc",
+      "wire": "0beef5a9e679e6a3e134fe27837bff32c7cb5f5d44ea09bcb0e542bad6a4c0cc",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e740030626565663561396536373965366133653133346665323738333762666633326337636235663564343465613039626362306535343262616436613463306363",
+      "fingerprint": "1241 749f 9aab 62c5 98ef"
+    },
+    {
+      "name": "p256_device",
+      "valid": true,
+      "key": "p256:038ffb7a2eaeaaf7931c1fb21192b737b39290fec6f055df4a35fd5e55c87a94ce",
+      "wire": "p256:038ffb7a2eaeaaf7931c1fb21192b737b39290fec6f055df4a35fd5e55c87a94ce",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e7400703235363a303338666662376132656165616166373933316331666232313139326237333762333932393066656336663035356466346133356664356535356338376139346365",
+      "fingerprint": "973f b24f f6ad 83a4 3032",
+      "note": "The prefix is part of what is hashed."
+    },
+    {
+      "name": "p256_other",
+      "valid": true,
+      "key": "p256:03e8c6606dc8ddddae0eba2341debe10455a32aefcfd5da9226f310d38ea49ae51",
+      "wire": "p256:03e8c6606dc8ddddae0eba2341debe10455a32aefcfd5da9226f310d38ea49ae51",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e7400703235363a303365386336363036646338646464646165306562613233343164656265313034353561333261656663666435646139323236663331306433386561343961653531",
+      "fingerprint": "4f70 6119 07c9 c738 7e51"
+    },
+    {
+      "name": "ed25519_uppercase_hex",
+      "valid": true,
+      "key": "0B513AD9B4924015CA0902ED079044D3AC5DBEC2306F06948C10DA8EB6E39F2D",
+      "wire": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+      "preimage_hex": "6b657973746f6e652f76312f6b65792d66696e6765727072696e740030623531336164396234393234303135636130393032656430373930343464336163356462656332333036663036393438633130646138656236653339663264",
+      "fingerprint": "2563 cb3f 89f7 31be 4116",
+      "note": "Ed25519 hex is read in any letter case; the fingerprint is of the lowercase wire form."
+    },
+    {
+      "name": "empty",
+      "valid": false,
+      "key": ""
+    },
+    {
+      "name": "ed25519_display_prefix",
+      "valid": false,
+      "key": "ed25519:0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+      "note": "Wire form only: an Ed25519 key has no prefix."
+    },
+    {
+      "name": "unknown_prefix",
+      "valid": false,
+      "key": "rsa:0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d"
+    },
+    {
+      "name": "ed25519_too_short",
+      "valid": false,
+      "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f"
+    },
+    {
+      "name": "ed25519_too_long",
+      "valid": false,
+      "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d00"
+    },
+    {
+      "name": "ed25519_odd_length",
+      "valid": false,
+      "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2"
+    },
+    {
+      "name": "not_hex",
+      "valid": false,
+      "key": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+      "name": "p256_uppercase_hex",
+      "valid": false,
+      "key": "p256:038FFB7A2EAEAAF7931C1FB21192B737B39290FEC6F055DF4A35FD5E55C87A94CE"
+    },
+    {
+      "name": "p256_prefix_uppercase",
+      "valid": false,
+      "key": "P256:038ffb7a2eaeaaf7931c1fb21192b737b39290fec6f055df4a35fd5e55c87a94ce"
+    },
+    {
+      "name": "p256_uncompressed_length",
+      "valid": false,
+      "key": "p256:038ffb7a2eaeaaf7931c1fb21192b737b39290fec6f055df4a35fd5e55c87a94ce0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "p256_not_on_curve",
+      "valid": false,
+      "key": "p256:02ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "name": "p256_no_key",
+      "valid": false,
+      "key": "p256:"
+    },
+    {
+      "name": "surrounding_space",
+      "valid": false,
+      "key": " 0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d"
+    },
+    {
+      "name": "trailing_newline",
+      "valid": false,
+      "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d\n"
+    }
+  ]
+}
