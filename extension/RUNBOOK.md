@@ -4,7 +4,7 @@
 
 1. Build it:
    ```
-   cd keystone-extension
+   cd extension
    npm run build
    ```
 
@@ -15,12 +15,13 @@
 
 3. The Keystone icon appears in your toolbar. Click it, set up your key.
 
-4. Test the signing flow on a page that calls `window.keystone.sign()`.
-   To test manually in the browser console:
+4. Test the sign-in flow on a page that calls `window.keystone.signIn()`.
+   The challenge must be 16 to 64 bytes of lowercase hex. To test manually in the
+   browser console:
    ```js
    const pubkey = await window.keystone.getPublicKey()
-   const result = await window.keystone.sign("hello keystone")
-   console.log(result) // { signature: "...", pubkey: "..." }
+   const result = await window.keystone.signIn("00112233445566778899aabbccddeeff")
+   console.log(result) // a SignedMessage naming this page's origin
    ```
 
 ---
@@ -47,22 +48,26 @@ Things you need:
 - [ ] Screenshots — at least one 1280×800 or 640×400 PNG showing the popup
 - [ ] A short description (132 chars) and a long description for the listing
 
-**Privacy policy** — host a page at your domain that says:
+**Privacy policy** — the draft below is **NOT accurate. Do not publish it.**
 
-> Keystone stores your encrypted private key locally on your device using
+> ~~Keystone stores your encrypted private key locally on your device using
 > your browser's built-in storage. No key material, personal data, or
 > usage information is ever transmitted to any server. The extension
-> operates entirely on-device.
+> operates entirely on-device.~~
 
-That is literally the entire policy. It's true and it's all the Store needs.
+It is wrong because the extension does send data off the device: a site that asks
+gets the public key and the signed sign-in and approval results, and pairing a
+device (on the `feat/add-device-qr` branch, not yet on master) contacts the site and
+the relay. Plan item 2.1 replaces this draft with an
+accurate policy; until then there is no policy to publish.
 
 ---
 
 ## Publishing for the first time
 
-1. Bump version in both files:
-   - `package.json` → `"version": "0.1.0"`
-   - `vite.config.ts` → `version: '0.1.0'` inside `defineManifest`
+1. Set the version in both files (they must agree):
+   - `manifest.json` → `"version"` (this is what ships; `vite.config.ts` imports it)
+   - `package.json` → `"version"`
 
 2. Build:
    ```
@@ -71,7 +76,7 @@ That is literally the entire policy. It's true and it's all the Store needs.
 
 3. Zip the dist folder:
    ```
-   cd dist && zip -r ../keystone-extension-0.1.0.zip . && cd ..
+   cd dist && zip -r ../keystone-extension-X.X.X.zip . && cd ..
    ```
 
 4. Go to the Web Store Developer Dashboard → **New item** → upload the zip.
@@ -85,7 +90,7 @@ That is literally the entire policy. It's true and it's all the Store needs.
 
 ## Publishing an update
 
-1. Bump version in `package.json` and `vite.config.ts` — **required**, the
+1. Bump version in `manifest.json` and `package.json` — **required**, the
    Store rejects uploads with the same version number.
 
 2. Build and zip:
@@ -132,6 +137,12 @@ src/popup.ts        The toolbar popup: setup, unlock, lock, show pubkey.
 
 src/approval.ts     The window that appears when a site requests signing.
                     Shows the origin and challenge, takes the password.
+
+src/requests.ts     Builds the only two texts the extension signs (sign-in
+                    and approval) and checks service requests.
+
+src/signing-policy.ts  Checks a sign-in challenge (lowercase hex, 16 to 64
+                    bytes) before any window opens.
 ```
 
 ---
