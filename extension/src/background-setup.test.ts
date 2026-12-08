@@ -1,6 +1,10 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptSeed } from './crypto';
 import { installFakeChrome } from './test/fake-chrome';
+
+// Each setup or unlock runs Argon2id (64 MiB, t=3) in pure JS, about 2-3 s per run, and a
+// test here runs up to three of them: far past vitest's 5 s default.
+vi.setConfig({ testTimeout: 60_000 });
 
 const fake = installFakeChrome();
 beforeAll(async () => {
