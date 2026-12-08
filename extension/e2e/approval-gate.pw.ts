@@ -2,7 +2,8 @@
 // for a full second (src/approval-gate.ts). A site opens the window while the person may be
 // typing into the site; without the gate, an Enter or Space meant for the site approves.
 //
-// Loads dist/ into Playwright's Chromium. Run `npm run build` first. By default it runs in
+// Loads dist/ into Playwright's Chromium. Run `npm run build:dev` first: the test site is
+// http://localhost, which only the development manifest matches. By default it runs in
 // Chromium's new headless mode. With E2E_HEADED=1 (under xvfb in CI) it runs headed, which
 // the window-switch test needs: headless has no real window focus to lose.
 import { createServer, type Server } from 'node:http';

@@ -145,7 +145,7 @@ async function approve() {
   const label = approveBtn.textContent;
   busy = true;
   refreshButtons();
-  approveBtn.textContent = 'Signing…';
+  approveBtn.textContent = needPassword ? 'Unlocking…' : 'Signing…';
   errEl.textContent = '';
 
   const result = await chrome.runtime.sendMessage({

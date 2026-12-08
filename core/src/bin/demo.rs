@@ -1,4 +1,4 @@
-use keystone_core::{Identity, SignedMessage};
+use keystone_core::{Identity, Legacy, SignatureKind, SignedMessage};
 
 fn main() {
     println!("=== Keystone Week 1 Demo ===\n");
@@ -14,7 +14,8 @@ fn main() {
 
     let content = "Hello from Device A — I authored this.";
     println!("[ Device A ] Signing message: {:?}", content);
-    let signed = identity_a.sign(content);
+    // Every signature is made for one kind of message. The demo signs a sign-in.
+    let signed = identity_a.sign_as(SignatureKind::SignIn, content);
 
     let json = signed.to_json().unwrap();
     println!("\n[ Wire ] Signed message (JSON):\n{}\n", json);
@@ -23,8 +24,8 @@ fn main() {
     println!("[ Device B ] Received message. Verifying...");
     let received = SignedMessage::from_json(&json).unwrap();
 
-    match received.verify() {
-        Ok(()) => println!("  Signature valid. Message is authentic.\n"),
+    match received.verify_as(SignatureKind::SignIn, Legacy::Reject) {
+        Ok(_) => println!("  Signature valid. Message is authentic.\n"),
         Err(e) => println!("  VERIFICATION FAILED: {}\n", e),
     }
 
@@ -33,8 +34,8 @@ fn main() {
     let mut tampered = SignedMessage::from_json(&json).unwrap();
     tampered.content = "Hello from Device A — INJECTED PAYLOAD.".to_string();
 
-    match tampered.verify() {
-        Ok(()) => println!("  Signature valid. (This should not happen!)"),
+    match tampered.verify_as(SignatureKind::SignIn, Legacy::Reject) {
+        Ok(_) => println!("  Signature valid. (This should not happen!)"),
         Err(e) => println!("  Tamper detected: {}", e),
     }
 

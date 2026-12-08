@@ -93,7 +93,8 @@ So Keystone signs and verifies both.
       signing rule, cross-checked against OpenSSL
 - [x] ~~The same vectors run in JavaScript~~ — not needed yet: no JavaScript code verifies
       signatures; the app and extension only sign. Run the vectors when a JS verifier is written
-- [x] Verifiers accept both: the sidecar pattern uses `SignedMessage::verify()`
+- [x] Verifiers accept both: the sidecar pattern uses `SignedMessage::verify()` (now deprecated
+      for `verify_as`, which also names the kind of message; see stage 3)
 
 ## Stage 2 — Passkeys without the app
 
@@ -124,9 +125,21 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 - [x] A service has its own Keystone identity and signs every request: origin, purpose
       (`link`, `check-in`, `sign`), nonce, expiry (`ServiceRequest`, `core/src/request.rs`). At most
       10 minutes, 60 s clock slack; names cannot carry control or text-direction characters
+- [x] A request can carry where its answer goes, inside the signature: `relay` and `channel`,
+      both or neither (`ServiceRequest::with_reply`). The app still has to stop taking them from
+      outside the signed request
 - [x] The approval signs the request's hash, the service's key and the purpose, so it cannot be
       replayed for another request, another service or another purpose (`verify_approval`)
-- [x] A passkey can approve a request: its challenge is the request hash (`passkey_challenge`)
+- [x] A passkey can approve a request: its challenge is `passkey_challenge(approval,
+      approval_content)`, the Blake3 hash of the same domain-separated preimage a key would sign,
+      so it is bound to the request, the service key, the purpose and to being an approval
+- [x] Domain separation: every signature covers `"keystone/v1/" + kind + 0x00 + Blake3 hex`, with
+      a closed list of kinds (`SignatureKind`), so a signature made for one kind never verifies
+      as another. Verifiers name their kind (`verify_as`) and say whether the old form is still
+      taken (`Legacy`). Vectors in `test-vectors/domain_separation.json`,
+      `sign_in_domain.json` and `service_request_domain.json`, run in Rust, WebAssembly, the
+      extension and the app. The app's old bare-challenge codes stay in the old form until they
+      are retired
 - [x] Vectors in `test-vectors/service_request.json`, signed in Python independently of Rust
 - [x] The app and extension verify it and show the service's name as verified, or refuse. They
       run core's own checks, compiled to WebAssembly (`wasm/`); the extension also refuses a
@@ -139,14 +152,16 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
 
 ## Stage 4 — Relay
 
-Today the relay is a one-shot rendezvous: the desk opens a room, the phone sends one message,
-the room closes. In memory, no checks, five minutes. Enough for stages 2 and 3; not for step 4
-of the loop.
+Today the relay is a one-shot rendezvous: the desk asks for a room and gets a secret for each
+side, both sides join with their secret, the phone sends one message, the room closes. In
+memory, five minutes. It has per-IP room caps, a message size cap, an idle timeout, one answer
+per room and CORS limited to listed origins (`relay/src/lib.rs` documents the protocol and
+settings). Enough for stages 2 and 3; not for step 4 of the loop.
 
 | # | Needed | Why |
 |---|---|---|
 | 1 | Connections signed by a Keystone key | A public relay with no checks gets abused |
-| 2 | Rate, count, size and age limits per key and per IP | Same |
+| 2 | Rate, count, size and age limits per key and per IP (room count per IP, size and age: done) | Same |
 | 3 | Rooms carry messages both ways, more than one | "Approved, please wait" back to the phone |
 | 4 | Mailboxes addressed to a public key, held until collected, then deleted; an expiry | The recipient may be offline |
 | 5 | End-to-end encryption: hybrid X25519 + ML-KEM envelopes (see `RELAY_AND_ENCRYPTION_PLAN.md`) | The relay only ever holds ciphertext, and ciphertext recorded today must not open to a quantum computer later |

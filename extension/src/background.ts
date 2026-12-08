@@ -1,6 +1,8 @@
 import {
+  KEY_FORMAT,
+  KeyFormatError,
   encryptSeed,
-  decryptSeed,
+  openStoredSeed,
   signMessage,
   getPublicKeyHex,
   generateSeed,
@@ -14,7 +16,9 @@ import {
   Refused,
   type Pending,
   type Pins,
+  type ToSign,
 } from './requests';
+import { newPasswordProblem } from './password-strength';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 
 // In-flight requests waiting on the approval window: requestId → resolve
@@ -132,14 +136,20 @@ async function setupGenerate(password: string) {
   const seed = generateSeed();
   const privkeyHex = bytesToHex(seed);
   const result = await storeSeed(seed, password);
-  return { ...result, privkeyHex };
+  // The new key goes back to the popup for backup only if it was actually stored.
+  return result.ok ? { ...result, privkeyHex } : result;
 }
 
+// Every new key passes through here, so this is where the password rule is enforced: the popup
+// checks it too, but anything can send a SETUP message from an extension page. Unlocking does not
+// check it, so a key stored under an older, shorter password still opens.
 async function storeSeed(seed: Uint8Array, password: string) {
+  const problem = newPasswordProblem(password);
+  if (problem) return { ok: false, error: problem };
   try {
     const encryptedSeed = await encryptSeed(seed, password);
     const pubkeyHex = getPublicKeyHex(seed);
-    await chrome.storage.local.set({ encryptedSeed, pubkeyHex });
+    await chrome.storage.local.set({ encryptedSeed, keyFormat: KEY_FORMAT, pubkeyHex });
     await saveSession(seed);
     return { ok: true, pubkeyHex };
   } catch (e) {
@@ -149,14 +159,32 @@ async function storeSeed(seed: Uint8Array, password: string) {
 
 async function unlockWithPassword(password: string) {
   try {
-    const storage = await chrome.storage.local.get(['encryptedSeed', 'pubkeyHex']);
+    const storage = await chrome.storage.local.get(['encryptedSeed', 'keyFormat', 'pubkeyHex']);
     if (!storage['encryptedSeed']) return { ok: false, error: 'No key configured' };
-    const seed = await decryptSeed(storage['encryptedSeed'] as string, password);
+    const seed = await openWithPassword(storage, password);
     await saveSession(seed);
     return { ok: true, pubkeyHex: storage['pubkeyHex'] as string };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
+}
+
+// Opens the stored key and, when it was in an older format, replaces it with the v3 blob.
+// The blob and `keyFormat` go in one write, so storage never holds one without the other.
+// If the write fails the old blob is still there and still opens; the next unlock tries again.
+async function openWithPassword(storage: Record<string, unknown>, password: string): Promise<Uint8Array> {
+  const { seed, migrated } = await openStoredSeed(
+    { encryptedSeed: storage['encryptedSeed'] as string, keyFormat: storage['keyFormat'] },
+    password,
+  );
+  if (migrated) {
+    try {
+      await chrome.storage.local.set(migrated);
+    } catch {
+      console.error('Keystone: could not save the key in the new format');
+    }
+  }
+  return seed;
 }
 
 // Every request opens the approval window, locked or not: the person sees which site is asking
@@ -207,7 +235,7 @@ async function handleApproved(requestId: string, password: string | undefined): 
       return {};
     }
 
-    const storage = await chrome.storage.local.get(['encryptedSeed']);
+    const storage = await chrome.storage.local.get(['encryptedSeed', 'keyFormat']);
     if (!storage['encryptedSeed']) {
       finish({ error: 'No key configured' });
       return {};
@@ -216,8 +244,13 @@ async function handleApproved(requestId: string, password: string | undefined): 
     let seed: Uint8Array;
     if (password) {
       try {
-        seed = await decryptSeed(storage['encryptedSeed'] as string, password);
-      } catch {
+        seed = await openWithPassword(storage, password);
+      } catch (e) {
+        // A key this build refuses to open is not a wrong password: asking again cannot help.
+        if (e instanceof KeyFormatError) {
+          finish({ error: e.message });
+          return {};
+        }
         return { error: 'WRONG_PASSWORD' };
       }
       await saveSession(seed);
@@ -229,16 +262,16 @@ async function handleApproved(requestId: string, password: string | undefined): 
 
     await chrome.storage.session.remove(`req_${requestId}`);
     const pins = await loadPins();
-    let content: string;
+    let toSign: ToSign;
     try {
-      content = await contentToSign(req, pins);
+      toSign = await contentToSign(req, pins);
     } catch (e) {
       finish(refusal(e));
       return {};
     }
     const pinned = pinAfterApproval(req, pins, nowSeconds());
     if (pinned) await chrome.storage.local.set({ pins: pinned });
-    finish({ signed: signMessage(seed, content) });
+    finish({ signed: signMessage(seed, toSign.kind, toSign.content) });
     return {};
   } catch (e) {
     finish({ error: (e as Error).message });

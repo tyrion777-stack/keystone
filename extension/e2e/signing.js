@@ -1,5 +1,7 @@
 // Loads extension/dist into a real Chrome and checks what a web page can get signed.
-// Usage: npm run build, then
+// It needs the development build: the test page is http://localhost, which the
+// production manifest does not match (its content scripts run on https pages only).
+// Usage: npm run build:dev, then
 //   node e2e/signing.js <puppeteer-core dir> "$PWD/dist" "$PWD/node_modules"
 // Needs Chrome and puppeteer-core (npm install puppeteer-core@23.11.1, outside this repo).
 // Every signature is checked by keystone-core itself: the WebAssembly build in target/.
@@ -36,20 +38,26 @@ async function loadCore() {
   const { blake3 } = await import(`${nm}/@noble/hashes/blake3.js`);
   const { bytesToHex } = await import(`${nm}/@noble/hashes/utils.js`);
   const hex = n => bytesToHex(crypto.getRandomValues(new Uint8Array(n)));
-  const signAs = (seed, content) => {
+  // Signed as one kind of message: "keystone/v1/" + kind + 0x00 + the Blake3 hex.
+  const signAs = (seed, kind, content) => {
     const h = bytesToHex(blake3(new TextEncoder().encode(content)));
+    const preimage = new Uint8Array([...new TextEncoder().encode(`keystone/v1/${kind}`), 0, ...new TextEncoder().encode(h)]);
     return { author: bytesToHex(ed25519.getPublicKey(seed)), content, content_hash: h,
-             signature: bytesToHex(ed25519.sign(new TextEncoder().encode(h), seed)) };
+             signature: bytesToHex(ed25519.sign(preimage, seed)) };
   };
   const now = () => Math.floor(Date.now() / 1000);
   const ORIGIN = 'http://localhost:8766';
   const serviceKey = crypto.getRandomValues(new Uint8Array(32));
   const otherKey = crypto.getRandomValues(new Uint8Array(32));
-  const request = (over = {}, seed = serviceKey) => signAs(seed, JSON.stringify({
+  const request = (over = {}, seed = serviceKey) => signAs(seed, 'request', JSON.stringify({
     kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
     nonce: hex(16), issued_at: now() - 5, expires_at: now() + 120, ...over }));
 
-  const server = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!doctype html><title>some site</title>'); });
+  // The page carries a third-party script, first in <head>, that records every message on the
+  // window bus, in both phases. Signed results must never reach it.
+  const thirdParty = `<script>window.__seen = [];
+    for (const capture of [true, false]) addEventListener('message', e => __seen.push(JSON.stringify(e.data) ?? String(e.data)), capture);</script>`;
+  const server = http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>some site</title>${thirdParty}`); });
   await new Promise(r => server.listen(8766, '127.0.0.1', r));
 
   const browser = await puppeteer.launch({
@@ -101,8 +109,9 @@ async function loadCore() {
   check(!(await shown(w1, '#ap-pw-block')), 'unlocked: no password asked');
   await w1.click('#approve-btn');
   const signIn = await signing;
-  const here = core({ op: 'verify_sign_in', signed: signIn, origin: ORIGIN, challenge });
-  check(here.ok && here.person === pubkey, 'core accepts the sign-in on this site');
+  const here = core({ op: 'verify_sign_in', signed: signIn, origin: ORIGIN, challenge, legacy: 'reject' });
+  check(here.ok && here.person === pubkey && here.form === 'domain', 'core accepts the sign-in on this site, signed as a sign-in');
+  check(!core({ op: 'verify_as', signed: signIn, kind: 'approval' }).ok, 'the sign-in does not pass as an approval');
   check(!core({ op: 'verify_sign_in', signed: signIn, origin: 'https://bank.example.com', challenge }).ok, 'core refuses the same sign-in at another site');
 
   // 3. A request for another site is refused before any window.
@@ -120,8 +129,9 @@ async function loadCore() {
   check((await textOf(w2, '#req-note')).includes('First time'), 'window says first time');
   await w2.click('#approve-btn');
   const approval = await approving;
-  const verified = core({ op: 'verify_approval', approval, issued: link, now: now() });
-  check(verified.ok && verified.person === pubkey && verified.purpose === 'link', 'service accepts the approval');
+  const verified = core({ op: 'verify_approval', approval, issued: link, now: now(), legacy: 'reject' });
+  check(verified.ok && verified.person === pubkey && verified.purpose === 'link' && verified.form === 'domain', 'service accepts the approval, signed as an approval');
+  check(!core({ op: 'verify_as', signed: approval, kind: 'signin' }).ok, 'the approval does not pass as a sign-in');
 
   // 5. Same key again: remembered.
   const checkIn = request({ purpose: 'check-in' });
@@ -129,7 +139,7 @@ async function loadCore() {
   const w3 = await nextWindow();
   check((await textOf(w3, '#req-note')).includes('same key'), 'second request: same key as before');
   await w3.click('#approve-btn');
-  check(core({ op: 'verify_approval', approval: await again, issued: checkIn, now: now() }).ok, 'check-in approval accepted');
+  check(core({ op: 'verify_approval', approval: await again, issued: checkIn, now: now(), legacy: 'reject' }).ok, 'check-in approval accepted');
 
   // 6. A different key for the same site: blocked, nothing to approve.
   const impostor = tryCall('approve', request({ purpose: 'check-in' }, otherKey));
@@ -157,7 +167,15 @@ async function loadCore() {
   await w6.type('#ap-pw', 'correct horse');
   await armed(w6);
   await w6.click('#approve-btn');
-  check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2 }).ok, 'locked sign-in verifies');
+  check(core({ op: 'verify_sign_in', signed: await locked, origin: ORIGIN, challenge: c2, legacy: 'reject' }).ok, 'locked sign-in verifies');
+
+  // 8. The third-party script on the page saw no signed result: nothing at all on the bus.
+  const seen = await page.evaluate(() => window.__seen);
+  check(seen.length === 0, `a third-party listener on the page sees no message (saw ${seen.length})`);
+  const signatures = [signIn, approval].map(s => s.signature);
+  check(!seen.some(m => signatures.some(sig => m.includes(sig))), 'no signature on the window bus');
+  const d = await page.evaluate(() => { const d = Object.getOwnPropertyDescriptor(window, 'keystone'); return { w: d.writable, c: d.configurable, f: Object.isFrozen(d.value) }; });
+  check(!d.w && !d.c && d.f, 'window.keystone is non-writable, non-configurable and frozen');
 
   console.log(results.join('\n'));
   await browser.close(); server.close();

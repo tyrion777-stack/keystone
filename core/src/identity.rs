@@ -33,8 +33,146 @@ pub struct SignedMessage {
     pub content: String,
     /// Blake3 hash of the content — tamper-proof content address.
     pub content_hash: String,
-    /// Hex-encoded Ed25519 signature over the content hash.
+    /// Hex-encoded signature. New form: over `signing_preimage(kind, content)`. Old form:
+    /// over the UTF-8 bytes of `content_hash` alone.
     pub signature: String,
+}
+
+/// The first bytes of everything a Keystone key signs in the domain-separated form.
+pub const SIGNING_DOMAIN: &str = "keystone/v1/";
+
+/// What a signature is for. It is part of the signed bytes, so a signature made for one kind
+/// never verifies as another, whatever the content says.
+///
+/// The list is closed: there is no generic kind. The wire name of each (`as_str`) is lowercase
+/// ASCII letters and `-`, starting with a letter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SignatureKind {
+    /// Signing in at a site (`sign_in`).
+    SignIn,
+    /// A service's signed request (`request::ServiceRequest`).
+    Request,
+    /// A person's approval of a request (`request::VerifiedRequest::approve`).
+    Approval,
+    /// Reserved: pairing a device.
+    Pair,
+    /// Reserved: offering a file.
+    FileOffer,
+    /// Reserved: granting access.
+    Grant,
+    /// A key signing itself out of use (`follow::create_revocation`).
+    Revocation,
+    /// A follow record (`follow::create_follow`).
+    Follow,
+}
+
+impl SignatureKind {
+    /// Every kind, in a fixed order.
+    pub const ALL: [SignatureKind; 8] = [
+        SignatureKind::SignIn,
+        SignatureKind::Request,
+        SignatureKind::Approval,
+        SignatureKind::Pair,
+        SignatureKind::FileOffer,
+        SignatureKind::Grant,
+        SignatureKind::Revocation,
+        SignatureKind::Follow,
+    ];
+
+    /// The name that goes into the signed bytes.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SignatureKind::SignIn => "signin",
+            SignatureKind::Request => "request",
+            SignatureKind::Approval => "approval",
+            SignatureKind::Pair => "pair",
+            SignatureKind::FileOffer => "file-offer",
+            SignatureKind::Grant => "grant",
+            SignatureKind::Revocation => "revocation",
+            SignatureKind::Follow => "follow",
+        }
+    }
+
+    /// The kind with this exact name, if there is one. Nothing else is accepted: no other
+    /// letter case, no surrounding space.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
+impl std::fmt::Display for SignatureKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Whether a verifier still takes signatures in the old form, made over the content hash
+/// alone with no kind. Old-form signatures can be replayed across kinds, so `Accept` is only
+/// for the changeover; see the changelog for when it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Legacy {
+    /// Take the domain-separated form, and the old form too.
+    Accept,
+    /// Take the domain-separated form only.
+    Reject,
+}
+
+/// Which form a verified signature was in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignatureForm {
+    /// Over `signing_preimage(kind, content)`.
+    Domain,
+    /// Over the content hash alone. Only ever returned under `Legacy::Accept`.
+    Legacy,
+}
+
+impl SignatureForm {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SignatureForm::Domain => "domain",
+            SignatureForm::Legacy => "legacy",
+        }
+    }
+}
+
+/// Lowercase hex of the Blake3 hash of the content's UTF-8 bytes: 64 ASCII bytes.
+fn content_hash_hex(content: &str) -> String {
+    blake3::hash(content.as_bytes()).to_hex().to_string()
+}
+
+/// `"keystone/v1/" || kind || 0x00 || hash_hex`.
+fn preimage_of_hash(kind: SignatureKind, hash_hex: &str) -> Vec<u8> {
+    let kind = kind.as_str();
+    let mut preimage = Vec::with_capacity(SIGNING_DOMAIN.len() + kind.len() + 1 + hash_hex.len());
+    preimage.extend_from_slice(SIGNING_DOMAIN.as_bytes());
+    preimage.extend_from_slice(kind.as_bytes());
+    preimage.push(0);
+    preimage.extend_from_slice(hash_hex.as_bytes());
+    preimage
+}
+
+/// The bytes a key signs for `content` of this `kind`:
+///
+/// ```text
+/// "keystone/v1/" || kind || 0x00 || lowercase_hex(blake3(utf8(content)))
+/// ```
+///
+/// Ed25519 signs these bytes; P-256 signs them with ECDSA and SHA-256 (low-S, 64-byte
+/// `r || s`).
+///
+/// The preimage holds a zero byte, which ends the kind: no kind name can run on into the hash.
+/// A signer must therefore take raw bytes. One that takes text, or a C string, may stop at the
+/// zero byte or change it, and its signatures will not verify.
+pub fn signing_preimage(kind: SignatureKind, content: &str) -> Vec<u8> {
+    preimage_of_hash(kind, &content_hash_hex(content))
+}
+
+/// The WebAuthn challenge that ties a passkey signature to `content` of this `kind`: the
+/// Blake3 hash of `signing_preimage(kind, content)`, 32 raw bytes. A passkey signs its own
+/// structure, not Keystone's preimage, so the kind goes into the challenge instead.
+pub fn passkey_challenge(kind: SignatureKind, content: &str) -> [u8; 32] {
+    *blake3::hash(&signing_preimage(kind, content)).as_bytes()
 }
 
 impl Identity {
@@ -174,11 +312,27 @@ impl Identity {
         })
     }
 
-    /// Sign a string message. Hashes the content with Blake3 first,
-    /// then signs the hash. The hash is the content's permanent address.
+    /// Sign `content` as a message of this `kind`: the signature covers
+    /// `signing_preimage(kind, content)`, so it verifies as this kind and no other.
+    /// The content hash stays the content's permanent address.
+    pub fn sign_as(&self, kind: SignatureKind, content: &str) -> SignedMessage {
+        let hash_hex = content_hash_hex(content);
+        let signature: Signature = self.signing_key.sign(&preimage_of_hash(kind, &hash_hex));
+
+        SignedMessage {
+            author: self.public_key_hex(),
+            content: content.to_string(),
+            content_hash: hash_hex,
+            signature: hex::encode(signature.to_bytes()),
+        }
+    }
+
+    /// Sign a string message in the old form: over the Blake3 hex of the content alone, with
+    /// no kind. Such a signature can be replayed as any message type its content parses as.
+    /// Kept, with its bytes unchanged, for verifiers that have not moved yet.
+    #[deprecated(note = "no domain separation; use sign_as")]
     pub fn sign(&self, content: &str) -> SignedMessage {
-        let content_hash = blake3::hash(content.as_bytes());
-        let hash_hex = content_hash.to_hex().to_string();
+        let hash_hex = content_hash_hex(content);
 
         let signature: Signature = self.signing_key.sign(hash_hex.as_bytes());
 
@@ -205,15 +359,55 @@ fn derive_x25519(ed25519_seed: &[u8; 32]) -> StaticSecret {
 }
 
 impl SignedMessage {
-    /// Verify this message's signature against its claimed author.
+    /// Verify this message as a message of `kind`, against its claimed author. The verifier
+    /// names the kind; it is never read from the message.
+    ///
     /// The author's key type comes from its wire form: bare hex is Ed25519, `p256:` is P-256.
+    ///
+    /// 1. The content hash is recomputed and compared with the stored one.
+    /// 2. The signature is tried over `signing_preimage(kind, content)`: `SignatureForm::Domain`.
+    /// 3. Failing that, and only under `Legacy::Accept`, it is tried in the old form, over the
+    ///    hash alone: `SignatureForm::Legacy`.
+    /// 4. Anything else is `InvalidSignature`, including an old-form signature under
+    ///    `Legacy::Reject`.
+    pub fn verify_as(
+        &self,
+        kind: SignatureKind,
+        legacy: Legacy,
+    ) -> Result<SignatureForm, KeystoneError> {
+        let author = PublicKey::from_wire(&self.author)?;
+
+        let recomputed_hex = content_hash_hex(&self.content);
+        if recomputed_hex != self.content_hash {
+            return Err(KeystoneError::InvalidSignature);
+        }
+
+        let preimage = preimage_of_hash(kind, &recomputed_hex);
+        match author.verify(&preimage, &self.signature) {
+            Ok(()) => return Ok(SignatureForm::Domain),
+            // Not a signature over the domain preimage: it may still be an old-form one.
+            Err(KeystoneError::InvalidSignature) => {}
+            // Not a signature at all (bad hex): the same answer under either setting.
+            Err(other) => return Err(other),
+        }
+        match legacy {
+            Legacy::Accept => author
+                .verify(recomputed_hex.as_bytes(), &self.signature)
+                .map(|()| SignatureForm::Legacy),
+            Legacy::Reject => Err(KeystoneError::InvalidSignature),
+        }
+    }
+
+    /// Verify this message's signature in the old form only, against its claimed author.
+    /// It says nothing about what kind of message this is: any content that parses as another
+    /// message type passes as that type. Its behaviour is unchanged.
     /// Returns Ok(()) if authentic, Err if tampered or forged.
+    #[deprecated(note = "use verify_as")]
     pub fn verify(&self) -> Result<(), KeystoneError> {
         let author = PublicKey::from_wire(&self.author)?;
 
         // Re-derive the content hash and confirm it matches the stored hash
-        let recomputed_hash = blake3::hash(self.content.as_bytes());
-        let recomputed_hex = recomputed_hash.to_hex().to_string();
+        let recomputed_hex = content_hash_hex(&self.content);
         if recomputed_hex != self.content_hash {
             return Err(KeystoneError::InvalidSignature);
         }
@@ -233,6 +427,8 @@ impl SignedMessage {
 }
 
 #[cfg(test)]
+// These tests pin the old form, which stays in the crate deprecated.
+#[allow(deprecated)]
 mod tests {
     use super::*;
 

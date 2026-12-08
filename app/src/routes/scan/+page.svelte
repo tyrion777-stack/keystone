@@ -1,30 +1,41 @@
 <script lang="ts">
+	// No signer is imported here: signApproved() in $lib/requests is the one place that signs,
+	// after keystone-core has checked the request again (src/lib/signer-imports.test.ts).
 	import { goto } from '$app/navigation';
-	import { tick, onMount } from 'svelte';
+	import { tick, onMount, onDestroy } from 'svelte';
 	import { session } from '$lib/session.svelte';
-	import { signChallenge, signMessage } from '$lib/crypto';
 	import { loadPins, savePins } from '$lib/storage';
+	import { parseIncomingUrl } from '$lib/links';
+	import { sendAnswer } from '$lib/relay';
 	import {
-		contentToSign,
-		parseLink,
 		parseQr,
-		pinAfterApproval,
 		prepare,
 		Refused,
+		returnFor,
+		signApproved,
 		type Pending,
 		type Scan
 	} from '$lib/requests';
+	import { keyFingerprint } from '../../../../wasm/js/keystone-core';
 
-	let videoEl    = $state<HTMLVideoElement | undefined>(undefined);
-	let scanning   = $state(false);
-	let error      = $state('');
-	let notice     = $state('');
-	let pending    = $state<Pending | null>(null);
-	let signed     = $state(false);
-	let signature  = $state('');
-	let relaying   = $state(false);
-	let relayError = $state('');
-	let returnUrl  = $state('');
+	let videoEl     = $state<HTMLVideoElement | undefined>(undefined);
+	let scanning    = $state(false);
+	let error       = $state('');
+	let notice      = $state('');
+	let pending     = $state<Pending | null>(null);
+	let signed      = $state(false);
+	let signature   = $state('');
+	let relaying    = $state(false);
+	let relayError  = $state('');
+	let returnUrl   = $state('');
+	let fingerprint = $state('');
+	let showFullKey = $state(false);
+	let nowSec      = $state(Math.floor(Date.now() / 1000));
+	// The `return` parameter of the link that opened this screen, unchecked until shown.
+	let rawReturn: string | null = null;
+
+	const clock = setInterval(() => { nowSec = Math.floor(Date.now() / 1000); }, 1000);
+	onDestroy(() => clearInterval(clock));
 
 	const purposeText = { link: 'Link your Keystone to', 'check-in': 'Check in at', sign: 'Sign this for' } as const;
 
@@ -38,23 +49,41 @@
 
 	async function show(scan: Scan) {
 		try {
-			pending = await prepare(scan, loadPins());
+			const p = await prepare(scan, loadPins());
+			pending = p;
+			returnUrl = returnFor(p, rawReturn) ?? '';
+			fingerprint = '';
+			showFullKey = false;
+			if (p.kind === 'approve' || p.kind === 'blocked') {
+				fingerprint = await keyFingerprint(p.serviceKey).catch(() => '');
+			}
+		} catch (e) {
+			error = refusal(e);
+		}
+	}
+
+	// A link or a scanned code: an App Link or keystone:// URL, or the JSON of a QR code.
+	function open(text: string) {
+		try {
+			const t = text.trim();
+			if (/^(https|keystone):/i.test(t)) {
+				const incoming = parseIncomingUrl(t);
+				if (!incoming) throw new Refused('Not a Keystone link');
+				rawReturn = incoming.returnTo;
+				show(incoming.scan);
+			} else {
+				rawReturn = null;
+				show(parseQr(t));
+			}
 		} catch (e) {
 			error = refusal(e);
 		}
 	}
 
 	onMount(() => {
-		const params = new URLSearchParams(window.location.search);
-		// Only ever reopen a web page: a link could otherwise send the phone anywhere.
-		const ret = params.get('return') ?? '';
-		returnUrl = ret.startsWith('https://') ? ret : '';
-		try {
-			const scan = parseLink(params);
-			if (scan) show(scan);
-		} catch (e) {
-			error = refusal(e);
-		}
+		// The layout passes an incoming link here whole; it is parsed only by $lib/links.
+		const link = new URLSearchParams(window.location.search).get('link');
+		if (link !== null) open(link);
 	});
 
 	async function startCamera() {
@@ -107,74 +136,35 @@
 
 	function handleQR(data: string) {
 		stopCamera();
-		try {
-			show(parseQr(data));
-		} catch (e) {
-			error = refusal(e);
-		}
+		open(data);
 	}
 
 	async function approve() {
 		if (!pending || !session.seed || pending.kind === 'blocked') return;
 		const p = pending;
-		const pins = loadPins();
 
-		let content: string;
+		let answer;
 		try {
-			content = await contentToSign(p, pins);
+			answer = await signApproved(p, session.seed, loadPins());
 		} catch (e) {
 			error = refusal(e);
 			return;
 		}
-
-		let relay: string | null;
-		let channel: string | null;
-		let message: object;
-		if (p.kind === 'approve') {
-			const approval = signMessage(session.seed, content);
-			const pinned = pinAfterApproval(p, pins, Math.floor(Date.now() / 1000));
-			if (pinned) savePins(pinned);
-			[relay, channel, message] = [p.relay, p.channel, { type: 'ks_approval', approval }];
-		} else {
-			signature = signChallenge(session.seed, content);
-			const id = p.kind === 'add-device' ? p.pairingId : p.requestId;
-			[relay, channel, message] = [p.relay, id, { signature, pubkey: session.pubkey }];
-		}
+		if (answer.pins) savePins(answer.pins);
+		signature = answer.signature ?? '';
 		signed = true;
 
-		if (relay && channel) {
+		if (answer.target) {
 			relaying = true;
 			relayError = '';
 			try {
-				await sendToRelay(relay, channel, message);
+				await sendAnswer(answer.target, answer.message);
 			} catch (e) {
 				relayError = e instanceof Error ? e.message : 'Relay failed';
 			} finally {
 				relaying = false;
 			}
 		}
-	}
-
-	function sendToRelay(relayUrl: string, channel: string, message: object): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const ws = new WebSocket(`${relayUrl}/${channel}`);
-			const timeout = setTimeout(() => {
-				ws.close();
-				reject(new Error('Relay timed out'));
-			}, 15000);
-
-			ws.onopen = () => {
-				ws.send(JSON.stringify(message));
-			};
-			ws.onclose = () => {
-				clearTimeout(timeout);
-				resolve();
-			};
-			ws.onerror = () => {
-				clearTimeout(timeout);
-				reject(new Error('Could not reach relay'));
-			};
-		});
 	}
 
 	// The person chose to forget a service's old key after seeing it change. Nothing is signed;
@@ -197,6 +187,30 @@
 		return p.kind === 'approve' || p.kind === 'blocked' ? p.origin : p.claimedOrigin;
 	}
 
+	/**
+	 * An origin in three parts, so the end of the host can stand out. The emphasis is on the
+	 * last two labels of the host: close to the registrable domain, though not exact for
+	 * suffixes like co.uk (there is no public suffix list in the app).
+	 */
+	function originParts(origin: string): { head: string; site: string; tail: string } {
+		try {
+			const u = new URL(origin);
+			const labels = u.hostname.split('.');
+			const site = labels.slice(-2).join('.');
+			const sub = labels.length > 2 ? labels.slice(0, -2).join('.') + '.' : '';
+			return { head: `${u.protocol}//${sub}`, site, tail: u.port ? `:${u.port}` : '' };
+		} catch {
+			return { head: '', site: origin, tail: '' };
+		}
+	}
+
+	function countdown(left: number): string {
+		if (left <= 0) return 'Expired';
+		const m = Math.floor(left / 60);
+		const s = left % 60;
+		return `Expires in ${m}:${String(s).padStart(2, '0')}`;
+	}
+
 	function date(seconds: number): string {
 		return new Date(seconds * 1000).toLocaleDateString();
 	}
@@ -216,7 +230,8 @@
 		<div class="card warning">
 			<p class="label">Blocked: key changed</p>
 			<p class="origin">{pending.origin}</p>
-			<p class="hint left">This code names itself “{pending.service}”, but it is signed by a different key than this service used before ({date(pending.pinned.since)}). Nothing will be signed. Someone may be pretending to be this service.</p>
+			<p class="hint left">This code calls itself “{pending.service}”, but it is signed by a different key than this origin used since {date(pending.pinned.since)}. Nothing will be signed. Someone may be pretending to be this service.</p>
+			{#if fingerprint}<p class="key">New key {fingerprint}</p>{/if}
 			<p class="key">Old: {pending.pinned.serviceKey}</p>
 			<p class="key">New: {pending.serviceKey}</p>
 		</div>
@@ -254,30 +269,38 @@
 	{:else if pending}
 		<div class="card">
 			{#if pending.kind === 'approve'}
+				{@const o = originParts(pending.origin)}
+				{@const left = pending.expiresAt - nowSec}
 				<p class="label">{purposeText[pending.purpose]}</p>
-				<p class="origin">“{pending.service}”</p>
-				<p class="site">{pending.origin}</p>
+				<p class="origin">{o.head}<strong class="site-name">{o.site}</strong>{o.tail}</p>
+				<p class="site">calls itself “{pending.service}”</p>
 				{#if pending.payload !== null}
 					<p class="payload">{pending.payload}</p>
 				{/if}
 				{#if pending.pinnedSince === null}
-					<p class="hint left">✓ Signed by this service. First time Keystone sees it: only approve if you are really dealing with “{pending.service}” at {pending.origin}. Its key will be remembered.</p>
+					<p class="hint left">✓ Signed by this service. First time Keystone sees it: only approve if you are really dealing with {pending.origin}. Its key will be remembered.</p>
 				{:else}
-					<p class="hint left verified">✓ Signed by this service, with the same key as on {date(pending.pinnedSince)}.</p>
+					<p class="hint left verified">✓ Signed by this service, with the same key since {date(pending.pinnedSince)}.</p>
 				{/if}
+				<button class="key-button" onclick={() => showFullKey = !showFullKey}>
+					Service key {fingerprint || '…'}
+					{#if showFullKey}<span class="key">{pending.serviceKey}</span>{/if}
+				</button>
+				<p class="expiry" class:expired={left <= 0}>{countdown(left)}</p>
 			{:else}
-				<p class="label">{pending.kind === 'add-device' ? 'Add this device to' : 'Sign-in code says it is from'}</p>
+				<p class="label">Older, unverified kind of code</p>
+				<p class="hint left">{pending.kind === 'add-device' ? 'Add this device to' : 'Sign in at'}</p>
 				<p class="origin">{pending.claimedOrigin}</p>
 				<p class="hint left">This older kind of code doesn't prove who made it. Only approve if you just asked to sign in there yourself.</p>
 			{/if}
 		</div>
-		<button onclick={approve}>Approve</button>
+		<button onclick={approve} disabled={pending.kind === 'approve' && pending.expiresAt - nowSec <= 0}>Approve</button>
 		<button class="outline" onclick={deny}>Deny</button>
 
 	{:else if scanning}
 		<!-- svelte-ignore a11y_media_has_caption -->
 		<video bind:this={videoEl} class="viewfinder" playsinline></video>
-		<p class="hint">Point at a Keystone signing QR code</p>
+		<p class="hint">Point at a Keystone QR code</p>
 		<button class="outline" onclick={stopCamera}>Cancel</button>
 
 	{:else}
@@ -320,6 +343,15 @@
 	.card.warning { border-color: #7f1d1d; background: #2a1215; }
 	.key { font-family: monospace; font-size: 10px; color: #8888aa; word-break: break-all; }
 	.verified { color: #4ade80; }
+	.site-name { font-size: 20px; color: #fff; }
+	.expiry { font-size: 12px; color: #8888aa; }
+	.expiry.expired { color: #ef4444; }
+	button.key-button {
+		background: #0d0d1f; border: 1px solid #2a2a50; color: #8888aa; text-align: left;
+		font-family: monospace; font-size: 12px; font-weight: 400; letter-spacing: 0; padding: 10px;
+		display: flex; flex-direction: column; gap: 6px;
+	}
+	button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 	button {
 		width: 100%; max-width: 360px;

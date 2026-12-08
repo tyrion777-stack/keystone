@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 
-// Browser tests of the built extension (dist/). Run `npm run build` first.
+// Browser tests of the built extension (dist/). Run `npm run build:dev` first.
 // The tests launch Playwright's Chromium themselves (new headless mode), because only a
 // persistent context can load an extension.
 export default defineConfig({

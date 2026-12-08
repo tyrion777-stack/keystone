@@ -1,9 +1,115 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.3.0)
+
+### Domain separation for every signature
+
+Until now every signature covered the Blake3 hex of the content and nothing else. What kind
+of message it was came only from the content, and each verifier had to remember to check.
+Follow and revocation records carried no kind at all. So anything a key had signed could be
+offered as any other message type its content happened to parse as.
+
+Now the kind is in the signed bytes:
+
+```text
+"keystone/v1/" || kind || 0x00 || lowercase_hex(blake3(utf8(content)))
+```
+
+- `SignatureKind`: the closed list of kinds (`signin`, `request`, `approval`, `pair`,
+  `file-offer`, `grant`, `revocation`, `follow`). There is no generic kind. `pair`,
+  `file-offer` and `grant` are reserved for messages still to come.
+- `Identity::sign_as(kind, content)` signs; `SignedMessage::verify_as(kind, legacy)` verifies
+  and returns the `SignatureForm` it found. The verifier names the kind; it is never read from
+  the message. The wire format of `SignedMessage` is unchanged.
+- `signing_preimage(kind, content)` gives the signed bytes, for keys held outside an
+  `Identity`. It holds a zero byte: signers must take raw bytes, not text.
+- `Legacy::{Accept, Reject}` says whether a verifier still takes the old form. A refused
+  old-form signature is `InvalidSignature`; there is no new error variant.
+- `passkey_challenge(kind, content)`: the Blake3 hash of the preimage, 32 bytes, for binding a
+  passkey to a message of one kind.
+- `verify_revocation(record, legacy)`: checks a revocation is signed as one, by the key it
+  revokes.
+- Vectors: `test-vectors/domain_separation.json`, `sign_in_domain.json`,
+  `service_request_domain.json`, run in Rust, WebAssembly, the extension and the app. The
+  existing vector files are unchanged and still pass with `Legacy::Accept`.
+
+### Reply fields on a request, and key fingerprints
+
+A signed request could not say where its answer goes, so the relay and channel travelled beside
+it, in the QR or the link, where anyone could change them. Now they can be inside the signature:
+
+- `ServiceRequest` has two optional fields, `relay` and `channel`, written after `payload`.
+  Both are present or both are absent. `ServiceRequest::with_reply(relay, channel)` sets them.
+- `relay` is `wss://host[:port][/path]`, or `ws://` to `localhost` or `127.0.0.1` (any port) for
+  development; at most 512 bytes. The scheme and host are lowercase. No user info, query,
+  fragment, escape or backslash. The path is empty or `/segment` one or more times, each segment
+  of `A-Z a-z 0-9 . _ ~ -` and not `.` or `..`, with no `/` at the end (the channel is added
+  after one).
+- `channel` is 8 to 128 of `A-Z a-z 0-9 _ -`.
+- Both are checked in `with_reply` and in `ServiceRequest::verify`, by the same code. A field
+  that is `null` or not a string is refused.
+- A request without them serializes byte for byte as before, and every existing vector file is
+  unchanged. Signatures over requests already issued still match.
+- `key_fingerprint(&PublicKey)`: the short form of a key that a person compares by eye,
+  `blake3("keystone/v1/key-fingerprint" || 0x00 || utf8(wire(key)))`, the lowercase hex of its
+  first 10 bytes in 5 groups of 4 joined by spaces (`2563 cb3f 89f7 31be 4116`). 80 bits: show
+  it, but pin and compare whole keys.
+- The WebAssembly interface: `verify_request` hands on `relay` and `channel` inside `request`;
+  new op `key_fingerprint`. In JavaScript, `ServiceRequest.relay?` and `.channel?`, and
+  `keyFingerprint(wireKey)`.
+- Vectors: `test-vectors/service_request_reply.json` (`gen_service_request.py --form reply`)
+  and `test-vectors/key_fingerprint.json` (`gen_key_fingerprint.py`), run in Rust and through
+  the WebAssembly interface.
+
+**Older verifiers refuse requests that carry reply fields.** `ServiceRequest` is read with
+`deny_unknown_fields`, so a build older than 0.3.0 answers "unknown field `relay`" to any
+request that names a reply. A service must not put reply fields in its requests until every
+verifier that reads them (the app, the extension) is on 0.3.0. Requests without the fields are
+read by old and new builds alike.
+
+### Breaking
+
+- `verify_sign_in`, `ServiceRequest::verify`, `verify_approval` and `FollowStore::add` take a
+  `legacy: Legacy` argument. Pass `Legacy::Accept` to keep taking what you take today.
+- `ServiceRequest::sign`, `VerifiedRequest::approve`, `create_follow` and `create_revocation`
+  now sign in the new form. A verifier older than 0.3.0 rejects what they produce.
+- `VerifiedRequest::passkey_challenge` changed. It was the request's content hash; it is now
+  `passkey_challenge(SignatureKind::Approval, approval_content)`. A passkey approval started
+  before the upgrade and finished after it fails: the two sides computed different
+  challenges. The person asks again. Random service challenges for passkey sign-in and link
+  are unchanged.
+- Nodes older than 0.3.0 reject new-form follow and revocation records. A bootstrap node has
+  to be rebuilt from 0.3.0 before it serves records made by 0.3.0 nodes.
+- `Identity::sign` and `SignedMessage::verify` are deprecated. Their behaviour and bytes are
+  unchanged: the old form only.
+- The WebAssembly interface (`wasm/`): every check takes an optional `legacy` (`"accept"`, the
+  default, or `"reject"`; anything else is an error answer) and answers with `form`. New op
+  `verify_as`. In JavaScript, `signMessage` in the app and the extension takes the kind:
+  `signMessage(seed, kind, content)`.
+
+### Upgrade order: verifiers before signers
+
+A verifier on 0.3.0 with `Legacy::Accept` takes both forms. A signer on 0.3.0 produces only the
+new one. So upgrade every verifier first (services, their sidecars, bootstrap nodes), then the
+signers (the extension, the app, nodes). Signing in with the app's old bare-challenge codes
+(`ks_sign`, `ks_add_device`) is not affected: those stay in the old form until the flows are
+replaced.
+
+### Removal
+
+In release 0.4.0, and not before 2027-03-08:
+
+- `Legacy::Accept` stops taking old-form signatures for sign-ins, requests, approvals and
+  follows. Old-form follow records are dropped.
+- `Identity::sign` is removed. (`SignedMessage::verify` stays, deprecated, in 0.4.)
+
+Old-form **revocations are accepted for good**: refusing one would bring a revoked key back.
+Verifiers of revocations keep passing `Legacy::Accept`.
+
+### Also in this release
 
 - **Sign-in bound to a site** (`sign_in`): `sign_in_content(origin, challenge)` is what a
-  browser signs; `verify_sign_in(signed, origin, challenge)` is what the service checks. A
+  browser signs; `verify_sign_in(signed, origin, challenge, legacy)` is what the service checks. A
   signature made on one site fails on every other. Vectors: `test-vectors/sign_in.json`.
 - `VerifiedRequest::approval_content`: the text to sign to approve a request, for a key held
   outside an `Identity` (a browser extension, a phone app).

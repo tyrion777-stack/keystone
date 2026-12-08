@@ -1,5 +1,5 @@
 // A module, as Vite bundles it: without this, tsc reads every page script as one global scope.
-export {};
+import { newPasswordProblem, passwordStrength } from './password-strength';
 
 type View = 'setup' | 'backup' | 'locked' | 'main';
 
@@ -38,13 +38,22 @@ async function init() {
 }
 
 // --- Setup ---
+el<HTMLInputElement>('s-pw').addEventListener('input', () => {
+  const pw = el<HTMLInputElement>('s-pw').value;
+  const s = passwordStrength(pw);
+  el('s-strength').dataset['score'] = String(s.score);
+  el('s-strength-label').textContent = pw ? s.label : '';
+});
+
 el('s-submit').addEventListener('click', async () => {
   clearErr('s-error');
   const privkeyHex = el<HTMLInputElement>('s-privkey').value.trim();
   const pw  = el<HTMLInputElement>('s-pw').value;
   const pw2 = el<HTMLInputElement>('s-pw2').value;
 
-  if (!pw)        { setErr('s-error', 'Password is required'); return; }
+  // The password is sent exactly as typed: no trimming, no normalisation.
+  const problem = newPasswordProblem(pw);
+  if (problem)    { setErr('s-error', problem); return; }
   if (pw !== pw2) { setErr('s-error', 'Passwords do not match'); return; }
 
   if (privkeyHex && privkeyHex.length !== 64) {
@@ -59,8 +68,8 @@ el('s-submit').addEventListener('click', async () => {
   if (!result['ok']) { setErr('s-error', result['error'] as string); return; }
 
   if (result['privkeyHex']) {
-    // Newly generated — show backup prompt
-    el('backup-key').textContent = result['privkeyHex'] as string;
+    // Newly generated — show backup prompt, key masked
+    holdBackupKey(result['privkeyHex'] as string);
     show('backup');
   } else {
     el('m-pubkey').textContent = result['pubkeyHex'] as string;
@@ -69,17 +78,63 @@ el('s-submit').addEventListener('click', async () => {
 });
 
 el('backup-done').addEventListener('click', async () => {
+  clearBackupKey();
   const { pubkey } = await send({ type: 'GET_PUBKEY' });
   el('m-pubkey').textContent = pubkey as string;
   show('main');
 });
+
+// --- Backup key ---
+// The new private key is shown masked. It lives only in this variable and, while revealed, in the
+// backup-key element; both are cleared on Continue and when the popup goes away.
+const MASK = '\u2022'.repeat(24) + '  hidden';
+let backupKey: string | null = null;
+
+function maskBackupKey() {
+  el('backup-key').textContent = backupKey ? MASK : '';
+  el('backup-reveal').textContent = 'Reveal';
+}
+function holdBackupKey(hex: string) {
+  backupKey = hex;
+  el('backup-copy').textContent = 'Copy';
+  maskBackupKey();
+}
+function clearBackupKey() {
+  backupKey = null;
+  maskBackupKey();
+}
+
+el('backup-reveal').addEventListener('click', () => {
+  if (!backupKey) return;
+  const revealed = el('backup-key').textContent === backupKey;
+  if (revealed) { maskBackupKey(); return; }
+  el('backup-key').textContent = backupKey;
+  el('backup-reveal').textContent = 'Hide';
+});
+
+el('backup-copy').addEventListener('click', () => {
+  if (!backupKey) return;
+  navigator.clipboard.writeText(backupKey).then(
+    () => { el('backup-copy').textContent = 'Copied'; },
+    () => { el('backup-copy').textContent = 'Copy failed'; },
+  );
+});
+
+window.addEventListener('pagehide', clearBackupKey);
 
 // --- Unlock ---
 el('l-submit').addEventListener('click', async () => {
   clearErr('l-error');
   const pw = el<HTMLInputElement>('l-pw').value;
   if (!pw) { setErr('l-error', 'Password required'); return; }
+  // Argon2id takes a second or more: say so, and take no second click meanwhile.
+  const submit = el<HTMLButtonElement>('l-submit');
+  const label = submit.textContent;
+  submit.disabled = true;
+  submit.textContent = 'Unlocking…';
   const result = await send({ type: 'UNLOCK', password: pw });
+  submit.disabled = false;
+  submit.textContent = label;
   if (!result['ok']) { setErr('l-error', (result['error'] as string) || 'Wrong password'); return; }
   el('m-pubkey').textContent = result['pubkeyHex'] as string;
   show('main');

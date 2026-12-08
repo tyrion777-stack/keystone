@@ -1,0 +1,853 @@
+{
+  "description": "Domain separation for every Keystone signature (core/src/identity.rs). A key signs preimage(kind, content) = 'keystone/v1/' + kind + 0x00 + lowercase hex of blake3(utf8(content)): Ed25519 directly, P-256 as ECDSA with SHA-256 (low-S, r||s). A passkey challenge is blake3(preimage), 32 bytes. Signed with OpenSSL and Python blake3, independently of the Rust verifier. `preimages`: every implementation must build exactly these bytes. `messages`: each message must verify as every kind in `valid_as.accept` when old-form signatures are accepted, as every kind in `valid_as.reject` when they are refused, and must fail as every other kind in `kinds`.",
+  "domain": "keystone/v1/",
+  "kinds": [
+    "signin",
+    "request",
+    "approval",
+    "pair",
+    "file-offer",
+    "grant",
+    "revocation",
+    "follow"
+  ],
+  "keys": {
+    "ed25519_private_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "p256_private_hex": "1212121212121212121212121212121212121212121212121212121212121212"
+  },
+  "preimages": [
+    {
+      "kind": "signin",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f7369676e696e0032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "51d6667e9330a06aa433df5d18d1b602d5186d7ec0466e5bb4d39ae613bbe768"
+    },
+    {
+      "kind": "request",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f726571756573740032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "a78494f5fe6b6d4b5c97e2129b1a7db1bdc49375631e47c8983e2912263d35df"
+    },
+    {
+      "kind": "approval",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f617070726f76616c0032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "29e51e9ca1af4d652681285ec3a8858147e4a798f5b6ea35506ced83109e91a7"
+    },
+    {
+      "kind": "pair",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f706169720032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "cf5cb78cd92716b02056017ab7803d5e25aa613b8f061ac51298af5564a0df15"
+    },
+    {
+      "kind": "file-offer",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f66696c652d6f666665720032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "61392e7db2a16eb6fc2ae6a2f567a91d3f32ff05928528039efca667f12a494c"
+    },
+    {
+      "kind": "grant",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f6772616e740032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "8c78b849b2e6328cba11904b3fc72f9f25d17fa23f686ff06cc1ef9758f9af44"
+    },
+    {
+      "kind": "revocation",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f7265766f636174696f6e0032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "1b4c9d9c668f155773a27706185a5563c848f023d2341037aae96ac34d045b03"
+    },
+    {
+      "kind": "follow",
+      "content": "front desk check-in: ticket 0001",
+      "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+      "preimage_hex": "6b657973746f6e652f76312f666f6c6c6f770032346134366332626538663933376437666531343133616466653132313661626336373935626331333435653334306362343439373434323363633566373236",
+      "passkey_challenge_hex": "f667d10bb554a027266a2feab414596d30f6052fc232637376ec2b25623ec3bf"
+    },
+    {
+      "kind": "signin",
+      "content": "",
+      "content_hash": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "preimage_hex": "6b657973746f6e652f76312f7369676e696e0061663133343962396635663961316136613034303464656133366463633934393962636232356339616463313132623763633961393363616534316633323632",
+      "passkey_challenge_hex": "d6ae2128de009acaac0a36d87512046e4fddfc1b68a7720d1978d0c1850f2805"
+    },
+    {
+      "kind": "approval",
+      "content": "Réception ✓",
+      "content_hash": "3a4553ac658873da78c8128330aa108719789266801a3dd30a45f2455f1f7586",
+      "preimage_hex": "6b657973746f6e652f76312f617070726f76616c0033613435353361633635383837336461373863383132383333306161313038373139373839323636383031613364643330613435663234353566316637353836",
+      "passkey_challenge_hex": "9498d92f019ffa0a6fa55ca21a6cc50ca35abcdf1fac1027ee5fb59bfbdc835e"
+    },
+    {
+      "kind": "request",
+      "content": "{\"kind\":\"keystone.request\",\"v\":1}",
+      "content_hash": "a0d05097706c92d18144b7528f24be3635988b6c836bbba981ab5eff135c7d45",
+      "preimage_hex": "6b657973746f6e652f76312f726571756573740061306430353039373730366339326431383134346237353238663234626533363335393838623663383336626262613938316162356566663133356337643435",
+      "passkey_challenge_hex": "07b2a13c58331080281b87e4e3e4490b7f269e5589b9d65457e736da6ea39a61"
+    }
+  ],
+  "messages": [
+    {
+      "name": "ed25519_signin",
+      "alg": "ed25519",
+      "signed_as": "signin",
+      "valid_as": {
+        "accept": [
+          "signin"
+        ],
+        "reject": [
+          "signin"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "ca0c989fc678cb18c85e90c65a19feb884c4fff108b4ebd8a2e12aa0e85f5434dc733f90023ad6af7208f2d0a057da67d5e3e19aada5f6e6ed18c4a9dbdfd504"
+      }
+    },
+    {
+      "name": "ed25519_request",
+      "alg": "ed25519",
+      "signed_as": "request",
+      "valid_as": {
+        "accept": [
+          "request"
+        ],
+        "reject": [
+          "request"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "d9b52f69b14121ac3256c76e9907f03f55cf39f2183a31a07c63a127419d96cb4296671a5c2482866f35f5afac2550bcb4761a01ec73c70fed41d62b9f468309"
+      }
+    },
+    {
+      "name": "ed25519_approval",
+      "alg": "ed25519",
+      "signed_as": "approval",
+      "valid_as": {
+        "accept": [
+          "approval"
+        ],
+        "reject": [
+          "approval"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "6eace523a1f969e3e3e057423425045b292b62cd80caafc471da61913b6d21827ccd7cffaad136e6638cb4dc06eabae101f9b011774bd5c32c264779f2bfc202"
+      }
+    },
+    {
+      "name": "ed25519_pair",
+      "alg": "ed25519",
+      "signed_as": "pair",
+      "valid_as": {
+        "accept": [
+          "pair"
+        ],
+        "reject": [
+          "pair"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "b7de8a08a22b1f84b4ddc4a5fcf988f64a57d6278cdda1e93a2e7dc9cd5ef69a8163f229a2b0d5ff108bc46c67be7475565a1652a765d4137d906491a466dc0b"
+      }
+    },
+    {
+      "name": "ed25519_file-offer",
+      "alg": "ed25519",
+      "signed_as": "file-offer",
+      "valid_as": {
+        "accept": [
+          "file-offer"
+        ],
+        "reject": [
+          "file-offer"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "3df99434046cbf6a8603299752ea46ac489c971294bd60a6061059a2a36101268b8f9b67b951b13f6277f956dfcdec135fa1f53477a1d2759401c62101ce5b0a"
+      }
+    },
+    {
+      "name": "ed25519_grant",
+      "alg": "ed25519",
+      "signed_as": "grant",
+      "valid_as": {
+        "accept": [
+          "grant"
+        ],
+        "reject": [
+          "grant"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "193c8c8f36ea4bb84258e14fc3b80151641119435a978b0927e4b98fb050c0d53f646856f8b6a5882d74e2b9abcec45a422ffe39f527a149c6a4c150335f6b0e"
+      }
+    },
+    {
+      "name": "ed25519_revocation",
+      "alg": "ed25519",
+      "signed_as": "revocation",
+      "valid_as": {
+        "accept": [
+          "revocation"
+        ],
+        "reject": [
+          "revocation"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "954693570aa1101dc72505c25c2efdf4048e0c9400390ec061d55ebb67b73deade0c597e6171e88592d0347a38613618ad96459df5205bb79a2ef08d943dd306"
+      }
+    },
+    {
+      "name": "ed25519_follow",
+      "alg": "ed25519",
+      "signed_as": "follow",
+      "valid_as": {
+        "accept": [
+          "follow"
+        ],
+        "reject": [
+          "follow"
+        ]
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "882724bcb67e92f0087bd35ecbcd78a22d015e17da12d218b37af3a41aa21471df487f6c0b74b47af9789ad540a3d68170251ad43e5997c434a9fa5a0183800f"
+      }
+    },
+    {
+      "name": "ed25519_legacy",
+      "alg": "ed25519",
+      "signed_as": "legacy",
+      "valid_as": {
+        "accept": [
+          "signin",
+          "request",
+          "approval",
+          "pair",
+          "file-offer",
+          "grant",
+          "revocation",
+          "follow"
+        ],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "32990d5aee81436e92b81140d6f8f2cddd8d508143207ebe554d0cf9d0360ca2cf53fc619a6f0b2ab3f7c38e3006a356bad6c35fb6fd32ff47db4116aba04e0a"
+      },
+      "note": "Signed over the Blake3 hex alone. Passes as any kind where the old form is still accepted, which is why it has to go; passes as none where it is refused."
+    },
+    {
+      "name": "p256_signin",
+      "alg": "p256",
+      "signed_as": "signin",
+      "valid_as": {
+        "accept": [
+          "signin"
+        ],
+        "reject": [
+          "signin"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "a83e12c5249c9073197b2d018757e9b1176c9fbb0dae5b51706f6c585380617b4b4d4d60a7b268783db050501b602ca76f4675641fbcf99e5344356d7dce9f4b"
+      }
+    },
+    {
+      "name": "p256_request",
+      "alg": "p256",
+      "signed_as": "request",
+      "valid_as": {
+        "accept": [
+          "request"
+        ],
+        "reject": [
+          "request"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "70c84538faebe93349b5bc052a543bde824e25d4d36db67dcf4c7f33b0f03a2a10271125edb3df1f0d56cd8756df1bd895eacae217f019f80a015bcc93fd50ec"
+      }
+    },
+    {
+      "name": "p256_approval",
+      "alg": "p256",
+      "signed_as": "approval",
+      "valid_as": {
+        "accept": [
+          "approval"
+        ],
+        "reject": [
+          "approval"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "aa74e65dd6d7a1d84b1bdadb8f507a636aacfecfc5673324fcf16a29ea06046e597f5d128231e282116d5167d0249370f50c0f6c9a44bf1ee72e5a10c6e9f786"
+      }
+    },
+    {
+      "name": "p256_pair",
+      "alg": "p256",
+      "signed_as": "pair",
+      "valid_as": {
+        "accept": [
+          "pair"
+        ],
+        "reject": [
+          "pair"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "0a121071e5b443534ef4ca7ce6d00a2b2b7351a23b8cfe23e73bc16bb03b6d836e79260039d1420bb6c1c87c8de6b161d4e7cde9e4f863fd0d76d30b953af15a"
+      }
+    },
+    {
+      "name": "p256_file-offer",
+      "alg": "p256",
+      "signed_as": "file-offer",
+      "valid_as": {
+        "accept": [
+          "file-offer"
+        ],
+        "reject": [
+          "file-offer"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "27041d675e82c07aee3a7062ff0e190a9613b5c4fcd8ae7d5272a257a10b56431e2d65a44d8dff6be87d36b130552c341cb9cf8aa5c75f19595d26f242bbbc9f"
+      }
+    },
+    {
+      "name": "p256_grant",
+      "alg": "p256",
+      "signed_as": "grant",
+      "valid_as": {
+        "accept": [
+          "grant"
+        ],
+        "reject": [
+          "grant"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "f24b7e319a0e37429b1d6a6ababe6715ae9b79eea44df4422595be71e4f460741a3ece969079f426f7f3941d0fd71f583f32ffed2c43eddc6e4c74713e957eab"
+      }
+    },
+    {
+      "name": "p256_revocation",
+      "alg": "p256",
+      "signed_as": "revocation",
+      "valid_as": {
+        "accept": [
+          "revocation"
+        ],
+        "reject": [
+          "revocation"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "6ba5afe2a58089252d0a3401cef6d7faf90a4ad5d595522f1731e3c1137fcd392be94b33fa3f4ffd5891cfbeebcfdd5d4226ef581cec8aca727181630278d341"
+      }
+    },
+    {
+      "name": "p256_follow",
+      "alg": "p256",
+      "signed_as": "follow",
+      "valid_as": {
+        "accept": [
+          "follow"
+        ],
+        "reject": [
+          "follow"
+        ]
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "b6d28b5fb45f38878bff27eac4f65923d63468fa64741f02b80221f6e8ef3cd80880d225cbdb043f68a4dce2d7c64217169c522e53f2c33144b9e96a2a0f8da2"
+      }
+    },
+    {
+      "name": "p256_legacy",
+      "alg": "p256",
+      "signed_as": "legacy",
+      "valid_as": {
+        "accept": [
+          "signin",
+          "request",
+          "approval",
+          "pair",
+          "file-offer",
+          "grant",
+          "revocation",
+          "follow"
+        ],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "5ac603de2cd264209486cfb38ae7342c67894ad2d9cc1b9fa7527c77d041dc4752bcd8aafc1558740686a0cd6d3f4c90798bd71d20ea5b0a20b1332af644ec52"
+      },
+      "note": "Signed over the Blake3 hex alone. Passes as any kind where the old form is still accepted, which is why it has to go; passes as none where it is refused."
+    },
+    {
+      "name": "ed25519_wrong_version",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "00f3f593d982bbd307427482b60f5d109d09a19e8ee0838c795d92993e34a794085746f6debcd0cd37517298d440a251ac33fa99e5cac4ac8af50a9e1174fe08"
+      },
+      "note": "The domain names another version."
+    },
+    {
+      "name": "ed25519_no_separator",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "b3fa3e4414197d7e6f9f6a83366dd3c8f6dc34d7c57e34e323455e745e1a575cb3b257c05a0f03f4d6040b7a50cb06bb64d6da4228d1f293fbb8df588993e605"
+      },
+      "note": "No zero byte between the kind and the hash."
+    },
+    {
+      "name": "ed25519_newline_separator",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "e54ec281b01463fd6c94a195f92fec2535fd09f94fd66e359683782de806335b626be063653a986b66d268d66d90c66ff7aae5d5ca01fb78d86ec8d6ff85d902"
+      },
+      "note": "A newline where the zero byte belongs."
+    },
+    {
+      "name": "ed25519_kind_uppercase",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "42857e7d9cd887018dd6b319fa557b5eb4ee57844a7cbfb13dda3857dd3d4d0bdc98a7655fae7bfb6c7ebfd207805ba9d204ef3c666621f5978aaee37252560b"
+      },
+      "note": "Kinds are lowercase."
+    },
+    {
+      "name": "ed25519_unknown_kind",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "d6f8fac51be552f39c829706402205532577749cd51e997f1e429f259367b476871c20537b2bed57dbb6499040d161c22bd35cdb3300c970b21819034a4f1d08"
+      },
+      "note": "There is no generic kind."
+    },
+    {
+      "name": "ed25519_no_domain",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "0071e8dce27ddd2859c45dd74589e4c28e4c291bdf89f051779f768b7593a827036bad2ac18a699e004dd0c8a97520ffb295c3e40c020887b3a132d1cb4d4603"
+      },
+      "note": "The kind without the domain in front."
+    },
+    {
+      "name": "ed25519_raw_content",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "df35eb6b02752dae1dccb0faacd0fb8a4c00e592e171a53e20ec076868d5fecc043c34196f51d5eba04e07d320e25fd0ba0794fe81ac5122076f348f82473f0b"
+      },
+      "note": "The content where its hash belongs."
+    },
+    {
+      "name": "ed25519_raw_hash_bytes",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "aa87b0873458e16e6e6ae4b0e1392b890b306698af1b8f7c536022d9b7f49bde1a9e981eea3b61ad4d584e4b7be2666e84450f32fdcc19b087e79e07b64b7c05"
+      },
+      "note": "The hash as 32 raw bytes, not as 64 hex characters."
+    },
+    {
+      "name": "ed25519_uppercase_hash",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "7b6662e5236b888add07266de01041339f6fc2c0136d46e0b396c6682bf9e3abf71ac0cda1fe6f1e37e90e298edbc21e82ccd44af459b38852cbdab5dabb7f0d"
+      },
+      "note": "The hash hex in uppercase."
+    },
+    {
+      "name": "ed25519_content_changed",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001!",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "ca0c989fc678cb18c85e90c65a19feb884c4fff108b4ebd8a2e12aa0e85f5434dc733f90023ad6af7208f2d0a057da67d5e3e19aada5f6e6ed18c4a9dbdfd504"
+      },
+      "note": "Content changed after signing; hash left stale."
+    },
+    {
+      "name": "ed25519_content_changed_and_rehashed",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001!",
+        "content_hash": "09182f4571e019c0d9d22d009dc752c62341382678a707771fd51ba2ac867790",
+        "signature": "ca0c989fc678cb18c85e90c65a19feb884c4fff108b4ebd8a2e12aa0e85f5434dc733f90023ad6af7208f2d0a057da67d5e3e19aada5f6e6ed18c4a9dbdfd504"
+      },
+      "note": "Content changed after signing; hash recomputed to match."
+    },
+    {
+      "name": "ed25519_content_hash_field_uppercase",
+      "alg": "ed25519",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24A46C2BE8F937D7FE1413ADFE1216ABC6795BC1345E340CB44974423CC5F726",
+        "signature": "ca0c989fc678cb18c85e90c65a19feb884c4fff108b4ebd8a2e12aa0e85f5434dc733f90023ad6af7208f2d0a057da67d5e3e19aada5f6e6ed18c4a9dbdfd504"
+      },
+      "note": "A good signature, but the content_hash field is not the lowercase hex."
+    },
+    {
+      "name": "p256_wrong_version",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "3fc7ce52a138b5fc84f2bb777c3d0f827f452924709254bef58934b28486ebc5339489be5becc7dde16a17a7c48898e37d21f4b9d18dabdc393e93b866ea404a"
+      },
+      "note": "The domain names another version."
+    },
+    {
+      "name": "p256_no_separator",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "725863674c13179013215d6b43c60ab7e0eb6aa11ca9eb592e903ab28788006c7ffef1a3db6237c146bfd867d465297dbd363c867cbce48524661c95ebd7ca73"
+      },
+      "note": "No zero byte between the kind and the hash."
+    },
+    {
+      "name": "p256_newline_separator",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "9314f938c9b53a8312292341e2362db80c9ded8746994af0f7907ea09d2333926ddceb1fa40f6beabd6e1903eaf10dcfee3af8732a5ba3758a80f8a57149ab42"
+      },
+      "note": "A newline where the zero byte belongs."
+    },
+    {
+      "name": "p256_kind_uppercase",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "77dad15749fa95275ff52af90d321d27d28c30dd4134da6938ebd87694ee303d38f50565c91a7fe1bc7934a6c78aeb79d70dc5ec679f1e73c542964ae03b8327"
+      },
+      "note": "Kinds are lowercase."
+    },
+    {
+      "name": "p256_unknown_kind",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "dac7efde47eeedf39d1d20af8bbc220ee5fa83921f310342ff7f4542a767139a03d4a3aa41e68820e74c0bf473fd5042a6151e51457716fb39c43d25478cd1ba"
+      },
+      "note": "There is no generic kind."
+    },
+    {
+      "name": "p256_no_domain",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "bc846121a2c1a57130506ac4300f2ade06b985594a6883164c4db42fea8d44450d7024159bca65148c78bedfa13f114318f35ce433f92e595c595f5085a4e2f5"
+      },
+      "note": "The kind without the domain in front."
+    },
+    {
+      "name": "p256_raw_content",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "a14bd48eaff98251cfe52e973672d73bf5ef1fc12cb1c74f8371e2ed3a5857fa5337023656fcc3df2c3f52dedb8630c1ba13b460fb18577c52357fe17f4d950a"
+      },
+      "note": "The content where its hash belongs."
+    },
+    {
+      "name": "p256_raw_hash_bytes",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "6d56142b833858c6240f756348dc1d5a98223fb66e15d7060c1217b21f076fd1196ea1dd583092819b4610ecbe46a109c5f20dfe1c383a6dab1f7fe506ebfd61"
+      },
+      "note": "The hash as 32 raw bytes, not as 64 hex characters."
+    },
+    {
+      "name": "p256_uppercase_hash",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "cd14147082bb88c800f65e9218bcaa9fec2e56e73cf00effab7590d0f3b5ab0a03d90870fd32230f29cf5d6dbb0aeb4129260cf752f149ec2afb1841a9f83de1"
+      },
+      "note": "The hash hex in uppercase."
+    },
+    {
+      "name": "p256_content_changed",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001!",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "a83e12c5249c9073197b2d018757e9b1176c9fbb0dae5b51706f6c585380617b4b4d4d60a7b268783db050501b602ca76f4675641fbcf99e5344356d7dce9f4b"
+      },
+      "note": "Content changed after signing; hash left stale."
+    },
+    {
+      "name": "p256_content_changed_and_rehashed",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001!",
+        "content_hash": "09182f4571e019c0d9d22d009dc752c62341382678a707771fd51ba2ac867790",
+        "signature": "a83e12c5249c9073197b2d018757e9b1176c9fbb0dae5b51706f6c585380617b4b4d4d60a7b268783db050501b602ca76f4675641fbcf99e5344356d7dce9f4b"
+      },
+      "note": "Content changed after signing; hash recomputed to match."
+    },
+    {
+      "name": "p256_content_hash_field_uppercase",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24A46C2BE8F937D7FE1413ADFE1216ABC6795BC1345E340CB44974423CC5F726",
+        "signature": "a83e12c5249c9073197b2d018757e9b1176c9fbb0dae5b51706f6c585380617b4b4d4d60a7b268783db050501b602ca76f4675641fbcf99e5344356d7dce9f4b"
+      },
+      "note": "A good signature, but the content_hash field is not the lowercase hex."
+    },
+    {
+      "name": "p256_high_s",
+      "alg": "p256",
+      "signed_as": null,
+      "valid_as": {
+        "accept": [],
+        "reject": []
+      },
+      "message": {
+        "author": "p256:0326159392acf77519ec45a097311687c7c5df05c45eeee45d63731bcc8775f79c",
+        "content": "front desk check-in: ticket 0001",
+        "content_hash": "24a46c2be8f937d7fe1413adfe1216abc6795bc1345e340cb44974423cc5f726",
+        "signature": "a83e12c5249c9073197b2d018757e9b1176c9fbb0dae5b51706f6c585380617bb4b2b29e584d9788c24fafafe49fd3584da08549875aa4e6a07595557e948606"
+      },
+      "note": "A correct ECDSA signature with s in the high half. Only low-S is accepted."
+    }
+  ]
+}

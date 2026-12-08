@@ -38,6 +38,10 @@ jobs:
 
       # Browser tests of the built extension (e2e/*.pw.ts) in Playwright's Chromium: once in
       # the new headless mode, then headed under xvfb, which the window-switch test needs.
+      # They load the development build: the test site is http://localhost, which the
+      # production manifest does not match.
+      - name: Development build, for the browser tests
+        run: npm run build:dev
       - name: Install Playwright's Chromium
         run: npx playwright install --with-deps chromium
       - name: Browser tests, headless

@@ -10,4 +10,9 @@ declare global {
 	}
 }
 
+interface ImportMetaEnv {
+	/** The host of the https App Link (docs/APP_LINKS.md). Unset: https links are off. */
+	readonly VITE_KEYSTONE_LINK_HOST?: string;
+}
+
 export {};
