@@ -1,7 +1,7 @@
 import { ed25519 } from '@noble/curves/ed25519';
 import { blake3 } from '@noble/hashes/blake3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import type { SignedMessage } from '../../wasm/js/keystone-core';
+import { signingPreimage, type SignatureKind, type SignedMessage } from '../../wasm/js/keystone-core';
 
 // --- Key generation & derivation ---
 
@@ -20,10 +20,11 @@ export function seedFromHex(hex: string): Uint8Array {
 }
 
 // --- Signing ---
-// Mirrors Identity::sign() in keystone-core/src/identity.rs exactly:
+// The old form, with no kind. Mirrors the deprecated Identity::sign() in core/src/identity.rs:
 //   1. Blake3 hash the challenge string
 //   2. Hex-encode the hash
 //   3. Ed25519 sign the hex string as UTF-8 bytes
+// Nothing the extension signs for a page goes through this any more; signMessage does.
 
 export function signChallenge(seed: Uint8Array, challenge: string): string {
   const hashBytes = blake3(new TextEncoder().encode(challenge));
@@ -32,14 +33,16 @@ export function signChallenge(seed: Uint8Array, challenge: string): string {
   return bytesToHex(sig);
 }
 
-// A SignedMessage, as keystone-core reads it: the content, its Blake3 hex, and the signature
-// over that hex.
-export function signMessage(seed: Uint8Array, content: string): SignedMessage {
+// A SignedMessage of one kind, as Identity::sign_as() in core makes it: the content, its Blake3
+// hex, and the signature over "keystone/v1/" + kind + 0x00 + that hex. The kind is in the signed
+// bytes, so the signature verifies as that kind of message and as no other.
+export function signMessage(seed: Uint8Array, kind: SignatureKind, content: string): SignedMessage {
+  const hashHex = bytesToHex(blake3(new TextEncoder().encode(content)));
   return {
     author: getPublicKeyHex(seed),
     content,
-    content_hash: bytesToHex(blake3(new TextEncoder().encode(content))),
-    signature: signChallenge(seed, content),
+    content_hash: hashHex,
+    signature: bytesToHex(ed25519.sign(signingPreimage(kind, hashHex), seed)),
   };
 }
 

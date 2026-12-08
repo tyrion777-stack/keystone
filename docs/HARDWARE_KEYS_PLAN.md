@@ -93,7 +93,8 @@ So Keystone signs and verifies both.
       signing rule, cross-checked against OpenSSL
 - [x] ~~The same vectors run in JavaScript~~ — not needed yet: no JavaScript code verifies
       signatures; the app and extension only sign. Run the vectors when a JS verifier is written
-- [x] Verifiers accept both: the sidecar pattern uses `SignedMessage::verify()`
+- [x] Verifiers accept both: the sidecar pattern uses `SignedMessage::verify()` (now deprecated
+      for `verify_as`, which also names the kind of message; see stage 3)
 
 ## Stage 2 — Passkeys without the app
 
@@ -126,7 +127,16 @@ Today a QR says `origin: "…"` and the phone believes it. A fake screen could a
       10 minutes, 60 s clock slack; names cannot carry control or text-direction characters
 - [x] The approval signs the request's hash, the service's key and the purpose, so it cannot be
       replayed for another request, another service or another purpose (`verify_approval`)
-- [x] A passkey can approve a request: its challenge is the request hash (`passkey_challenge`)
+- [x] A passkey can approve a request: its challenge is `passkey_challenge(approval,
+      approval_content)`, the Blake3 hash of the same domain-separated preimage a key would sign,
+      so it is bound to the request, the service key, the purpose and to being an approval
+- [x] Domain separation: every signature covers `"keystone/v1/" + kind + 0x00 + Blake3 hex`, with
+      a closed list of kinds (`SignatureKind`), so a signature made for one kind never verifies
+      as another. Verifiers name their kind (`verify_as`) and say whether the old form is still
+      taken (`Legacy`). Vectors in `test-vectors/domain_separation.json`,
+      `sign_in_domain.json` and `service_request_domain.json`, run in Rust, WebAssembly, the
+      extension and the app. The app's old bare-challenge codes stay in the old form until they
+      are retired
 - [x] Vectors in `test-vectors/service_request.json`, signed in Python independently of Rust
 - [x] The app and extension verify it and show the service's name as verified, or refuse. They
       run core's own checks, compiled to WebAssembly (`wasm/`); the extension also refuses a

@@ -14,6 +14,7 @@ import {
   Refused,
   type Pending,
   type Pins,
+  type ToSign,
 } from './requests';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 
@@ -229,16 +230,16 @@ async function handleApproved(requestId: string, password: string | undefined): 
 
     await chrome.storage.session.remove(`req_${requestId}`);
     const pins = await loadPins();
-    let content: string;
+    let toSign: ToSign;
     try {
-      content = await contentToSign(req, pins);
+      toSign = await contentToSign(req, pins);
     } catch (e) {
       finish(refusal(e));
       return {};
     }
     const pinned = pinAfterApproval(req, pins, nowSeconds());
     if (pinned) await chrome.storage.local.set({ pins: pinned });
-    finish({ signed: signMessage(seed, content) });
+    finish({ signed: signMessage(seed, toSign.kind, toSign.content) });
     return {};
   } catch (e) {
     finish({ error: (e as Error).message });

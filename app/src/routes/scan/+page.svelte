@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { tick, onMount } from 'svelte';
 	import { session } from '$lib/session.svelte';
-	import { signChallenge, signMessage } from '$lib/crypto';
+	import { signBareChallengeLegacy, signMessage } from '$lib/crypto';
 	import { loadPins, savePins } from '$lib/storage';
 	import {
 		contentToSign,
@@ -12,7 +12,8 @@
 		prepare,
 		Refused,
 		type Pending,
-		type Scan
+		type Scan,
+		type ToSign
 	} from '$lib/requests';
 
 	let videoEl    = $state<HTMLVideoElement | undefined>(undefined);
@@ -119,9 +120,9 @@
 		const p = pending;
 		const pins = loadPins();
 
-		let content: string;
+		let toSign: ToSign;
 		try {
-			content = await contentToSign(p, pins);
+			toSign = await contentToSign(p, pins);
 		} catch (e) {
 			error = refusal(e);
 			return;
@@ -131,12 +132,21 @@
 		let channel: string | null;
 		let message: object;
 		if (p.kind === 'approve') {
-			const approval = signMessage(session.seed, content);
+			if (toSign.kind !== 'approval') {
+				error = 'Nothing was signed';
+				return;
+			}
+			const approval = signMessage(session.seed, toSign.kind, toSign.content);
 			const pinned = pinAfterApproval(p, pins, Math.floor(Date.now() / 1000));
 			if (pinned) savePins(pinned);
 			[relay, channel, message] = [p.relay, p.channel, { type: 'ks_approval', approval }];
 		} else {
-			signature = signChallenge(session.seed, content);
+			// An old code: its bare challenge, in the old form the issuing service verifies.
+			if (toSign.kind !== null) {
+				error = 'Nothing was signed';
+				return;
+			}
+			signature = signBareChallengeLegacy(session.seed, toSign.content);
 			const id = p.kind === 'add-device' ? p.pairingId : p.requestId;
 			[relay, channel, message] = [p.relay, id, { signature, pubkey: session.pubkey }];
 		}

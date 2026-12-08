@@ -4,16 +4,18 @@
 //! request with its own Keystone key, and the person's approval signs that exact request back:
 //!
 //! 1. The service builds a `ServiceRequest` and signs it: a `SignedMessage` whose content is
-//!    the request as JSON.
+//!    the request as JSON, signed as `SignatureKind::Request`.
 //! 2. The phone runs `ServiceRequest::verify`, shows the service's name, and compares the
 //!    service's key with the one it pinned on first link (the app's job, not this crate's).
 //! 3. The person approves: `VerifiedRequest::approve` signs the request's hash, the service's
-//!    key and the purpose, so the approval cannot be replayed for another request, another
-//!    service or another purpose.
+//!    key and the purpose, as `SignatureKind::Approval`, so the approval cannot be replayed
+//!    for another request, another service or another purpose, or as any other kind of message.
 //! 4. The service runs `verify_approval` against the request it issued, then marks the nonce
 //!    used. Remembering used nonces is the service's job; each nonce must be accepted once.
 //!
-//! A passkey can approve too: use `VerifiedRequest::passkey_challenge` as the WebAuthn challenge.
+//! A passkey can approve too: use `VerifiedRequest::passkey_challenge` as the WebAuthn
+//! challenge. It is `passkey_challenge(SignatureKind::Approval, approval_content)`, so the
+//! passkey signature is bound to the same text, and the same kind, as a key's approval.
 //!
 //! The service name is only a label. Anyone can sign a request that claims any name; what the
 //! person can trust is the service's key, pinned on first link.
@@ -22,7 +24,7 @@ use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 
 use crate::error::KeystoneError;
-use crate::identity::{Identity, SignedMessage};
+use crate::identity::{self, Identity, Legacy, SignatureKind, SignedMessage};
 use crate::key::PublicKey;
 
 pub const REQUEST_KIND: &str = "keystone.request";
@@ -139,17 +141,23 @@ impl ServiceRequest {
         Ok(request)
     }
 
-    /// Sign this request with the service's identity.
+    /// Sign this request with the service's identity, as `SignatureKind::Request`.
     pub fn sign(&self, service: &Identity) -> Result<SignedMessage, KeystoneError> {
-        Ok(service.sign(&serde_json::to_string(self)?))
+        Ok(service.sign_as(SignatureKind::Request, &serde_json::to_string(self)?))
     }
 
     /// Check a signed request: signature, every field, and that it is valid at `now`.
-    pub fn verify(signed: &SignedMessage, now: u64) -> Result<VerifiedRequest, KeystoneError> {
+    ///
+    /// `legacy` says whether a request signed in the old form, with no kind, is still taken.
+    pub fn verify(
+        signed: &SignedMessage,
+        now: u64,
+        legacy: Legacy,
+    ) -> Result<VerifiedRequest, KeystoneError> {
         if signed.content.len() > MAX_CONTENT_LEN {
             return Err(KeystoneError::Request("request is too long".into()));
         }
-        signed.verify()?;
+        signed.verify_as(SignatureKind::Request, legacy)?;
         let request: ServiceRequest = serde_json::from_str(&signed.content)
             .map_err(|e| KeystoneError::Request(format!("not a request: {e}")))?;
         request.validate(now)?;
@@ -199,13 +207,14 @@ impl ServiceRequest {
 }
 
 impl VerifiedRequest {
-    /// The person approves this request.
+    /// The person approves this request, signing as `SignatureKind::Approval`.
     pub fn approve(&self, person: &Identity) -> Result<SignedMessage, KeystoneError> {
-        Ok(person.sign(&self.approval_content()?))
+        Ok(person.sign_as(SignatureKind::Approval, &self.approval_content()?))
     }
 
     /// The text the person signs to approve this request, for a key held outside an
-    /// `Identity` (a browser extension, a phone app). Sign it with the `SignedMessage` rule.
+    /// `Identity` (a browser extension, a phone app). Sign
+    /// `signing_preimage(SignatureKind::Approval, text)`.
     pub fn approval_content(&self) -> Result<String, KeystoneError> {
         let content = ApprovalContent {
             kind: APPROVAL_KIND.into(),
@@ -217,25 +226,32 @@ impl VerifiedRequest {
         Ok(serde_json::to_string(&content)?)
     }
 
-    /// Use as the WebAuthn challenge to approve this request with a passkey: the request's
-    /// 32-byte Blake3 hash, so the passkey signature is bound to this exact request.
+    /// Use as the WebAuthn challenge to approve this request with a passkey: 32 bytes,
+    /// `passkey_challenge(SignatureKind::Approval, approval_content)`. The passkey signature
+    /// is then bound to this exact request, its service key and its purpose, and to being an
+    /// approval and nothing else.
     pub fn passkey_challenge(&self) -> Result<Vec<u8>, KeystoneError> {
-        Ok(hex::decode(&self.hash)?)
+        let content = self.approval_content()?;
+        Ok(identity::passkey_challenge(SignatureKind::Approval, &content).to_vec())
     }
 }
 
 /// The service checks an approval against the signed request it issued, at `now` on its own
 /// clock. On success, mark `nonce` used and never accept it again.
+///
+/// `legacy` says whether the old signature form, with no kind, is still taken, for the
+/// approval and for the issued request alike.
 pub fn verify_approval(
     approval: &SignedMessage,
     issued: &SignedMessage,
     now: u64,
+    legacy: Legacy,
 ) -> Result<VerifiedApproval, KeystoneError> {
-    let request = ServiceRequest::verify(issued, now)?;
+    let request = ServiceRequest::verify(issued, now, legacy)?;
     if approval.content.len() > MAX_CONTENT_LEN {
         return Err(KeystoneError::Request("approval is too long".into()));
     }
-    approval.verify()?;
+    approval.verify_as(SignatureKind::Approval, legacy)?;
     let content: ApprovalContent = serde_json::from_str(&approval.content)
         .map_err(|e| KeystoneError::Request(format!("not an approval: {e}")))?;
     let fail = |m: &str| Err(KeystoneError::Request(m.into()));
@@ -358,11 +374,13 @@ mod tests {
             60,
         )
         .unwrap();
-        let verified = ServiceRequest::verify(&request.sign(&service).unwrap(), NOW).unwrap();
+        let verified =
+            ServiceRequest::verify(&request.sign(&service).unwrap(), NOW, Legacy::Reject).unwrap();
         let content = verified.approval_content().unwrap();
         assert_eq!(verified.approve(&person).unwrap().content, content);
         let issued = request.sign(&service).unwrap();
-        assert!(verify_approval(&person.sign(&content), &issued, NOW).is_ok());
+        let approval = person.sign_as(SignatureKind::Approval, &content);
+        assert!(verify_approval(&approval, &issued, NOW, Legacy::Reject).is_ok());
     }
 
     #[test]
@@ -375,12 +393,16 @@ mod tests {
             let valid = case["valid"].as_bool().unwrap();
             match case["kind"].as_str().unwrap() {
                 "request" => {
-                    let result = ServiceRequest::verify(&msg(&case["signed"]), now);
+                    let result = ServiceRequest::verify(&msg(&case["signed"]), now, Legacy::Accept);
                     assert_eq!(result.is_ok(), valid, "vector {name}: {result:?}");
                 }
                 "approval" => {
-                    let result =
-                        verify_approval(&msg(&case["approval"]), &msg(&case["issued"]), now);
+                    let result = verify_approval(
+                        &msg(&case["approval"]),
+                        &msg(&case["issued"]),
+                        now,
+                        Legacy::Accept,
+                    );
                     assert_eq!(result.is_ok(), valid, "vector {name}: {result:?}");
                     if let (Ok(ok), Some(person)) = (result, case["person"].as_str()) {
                         assert_eq!(ok.person.to_wire(), person, "vector {name}");
@@ -406,12 +428,12 @@ mod tests {
         .unwrap();
         let issued = request.sign(&desk).unwrap();
 
-        let seen = ServiceRequest::verify(&issued, NOW + 5).unwrap();
+        let seen = ServiceRequest::verify(&issued, NOW + 5, Legacy::Reject).unwrap();
         assert_eq!(seen.service_key, desk.public_key());
         assert_eq!(seen.request, request);
 
         let approval = seen.approve(&person).unwrap();
-        let ok = verify_approval(&approval, &issued, NOW + 10).unwrap();
+        let ok = verify_approval(&approval, &issued, NOW + 10, Legacy::Reject).unwrap();
         assert_eq!(ok.person, person.public_key());
         assert_eq!(ok.purpose, Purpose::CheckIn);
         assert_eq!(ok.nonce, request.nonce);
@@ -436,11 +458,11 @@ mod tests {
         let copied = request.sign(&copycat).unwrap();
         assert_eq!(real.content_hash, copied.content_hash);
 
-        let approval = ServiceRequest::verify(&copied, NOW)
+        let approval = ServiceRequest::verify(&copied, NOW, Legacy::Reject)
             .unwrap()
             .approve(&person)
             .unwrap();
-        assert!(verify_approval(&approval, &real, NOW).is_err());
+        assert!(verify_approval(&approval, &real, NOW, Legacy::Reject).is_err());
     }
 
     #[test]
@@ -487,28 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn passkey_challenge_is_the_request_hash() {
-        let request = ServiceRequest::new(
-            "Front desk",
-            "https://desk.example.com",
-            Purpose::CheckIn,
-            None,
-            NOW,
-            60,
-        )
-        .unwrap();
-        let issued = request.sign(&Identity::generate()).unwrap();
-        let challenge = ServiceRequest::verify(&issued, NOW)
-            .unwrap()
-            .passkey_challenge()
-            .unwrap();
-        assert_eq!(
-            challenge,
-            blake3::hash(issued.content.as_bytes()).as_bytes()
-        );
-    }
-
-    #[test]
     fn origins() {
         for ok in [
             "https://example.com",
@@ -541,19 +541,21 @@ mod tests {
     fn malformed_input_errors_without_panic() {
         let id = Identity::generate();
         for content in ["", "{}", "null", "[]", "{\"kind\":1}", &"x".repeat(5000)] {
-            let signed = id.sign(content);
-            assert!(
-                ServiceRequest::verify(&signed, NOW).is_err(),
-                "{content:.20}"
-            );
-            assert!(verify_approval(&signed, &signed, NOW).is_err());
+            for kind in [SignatureKind::Request, SignatureKind::Approval] {
+                let signed = id.sign_as(kind, content);
+                assert!(
+                    ServiceRequest::verify(&signed, NOW, Legacy::Accept).is_err(),
+                    "{content:.20}"
+                );
+                assert!(verify_approval(&signed, &signed, NOW, Legacy::Accept).is_err());
+            }
         }
         // Oversized input is refused before any signature check or parsing.
-        let huge = id.sign(&"x".repeat(MAX_CONTENT_LEN + 1));
-        let err = ServiceRequest::verify(&huge, NOW).unwrap_err();
+        let huge = id.sign_as(SignatureKind::Request, &"x".repeat(MAX_CONTENT_LEN + 1));
+        let err = ServiceRequest::verify(&huge, NOW, Legacy::Accept).unwrap_err();
         assert!(err.to_string().contains("request is too long"), "{err}");
-        let small = id.sign("{}");
-        let err = verify_approval(&huge, &small, NOW).unwrap_err();
+        let small = id.sign_as(SignatureKind::Request, "{}");
+        let err = verify_approval(&huge, &small, NOW, Legacy::Accept).unwrap_err();
         assert!(
             !err.to_string().contains("approval is too long"),
             "issued is checked first"
@@ -569,7 +571,7 @@ mod tests {
         .unwrap()
         .sign(&id)
         .unwrap();
-        let err = verify_approval(&huge, &issued, NOW).unwrap_err();
+        let err = verify_approval(&huge, &issued, NOW, Legacy::Accept).unwrap_err();
         assert!(err.to_string().contains("approval is too long"), "{err}");
 
         // Times at the edges of u64 must not overflow.

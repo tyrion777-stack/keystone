@@ -9,6 +9,10 @@
 // Older codes (ks_sign, ks_add_device) carry a bare challenge and an origin nobody signed. They
 // still work, but only for a sign-in challenge (lowercase hex), so they can never get an
 // approval or any other structured message signed, and the screen says the origin is unproven.
+//
+// An approval is signed as kind 'approval', so it cannot be passed off as any other kind of
+// message. The older codes are still signed in the old form, with no kind, because the
+// services that issue them verify exactly that.
 
 import {
 	KeystoneCoreError,
@@ -218,17 +222,24 @@ export async function prepare(scan: Scan, pins: Pins, now?: number): Promise<Pen
 }
 
 /**
- * The text to sign once the person approves. An approval is checked again here: the request
- * may have expired, or its origin been pinned to another key, while the screen was open.
+ * What to sign. `kind: 'approval'`: sign `content` as an approval. `kind: null`: an old code,
+ * whose bare challenge is signed in the old form, with no kind.
  */
-export async function contentToSign(p: Pending, pins: Pins, now?: number): Promise<string> {
-	if (p.kind === 'legacy-sign' || p.kind === 'add-device') return p.challenge;
+export type ToSign = { kind: 'approval'; content: string } | { kind: null; content: string };
+
+/**
+ * The text to sign once the person approves, and the kind to sign it as. An approval is
+ * checked again here: the request may have expired, or its origin been pinned to another key,
+ * while the screen was open.
+ */
+export async function contentToSign(p: Pending, pins: Pins, now?: number): Promise<ToSign> {
+	if (p.kind === 'legacy-sign' || p.kind === 'add-device') return { kind: null, content: p.challenge };
 	if (p.kind === 'blocked') throw new Refused('This service’s key changed; nothing was signed');
 	const again = await prepare({ type: 'ks_request', request: p.signed, relay: p.relay, channel: p.channel }, pins, now);
 	if (again.kind !== 'approve' || again.origin !== p.origin) {
 		throw new Refused('This service’s key changed; nothing was signed');
 	}
-	return (await verifyRequest(p.signed, now)).approvalContent;
+	return { kind: 'approval', content: (await verifyRequest(p.signed, now)).approvalContent };
 }
 
 /** Remember an origin's key the first time the person approves one of its requests. */

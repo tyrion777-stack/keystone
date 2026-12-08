@@ -150,6 +150,8 @@ fn parse_p256(hex_str: &str) -> Result<PublicKey, KeystoneError> {
 }
 
 #[cfg(test)]
+// These tests pin the old signature form, which stays in the crate deprecated.
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use crate::identity::{Identity, SignedMessage};

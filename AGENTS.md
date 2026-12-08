@@ -60,7 +60,7 @@ When unsure of the class, pick the higher one.
   Name the root cause in the commit message — not what changed, why.
 - **Test vectors for every algorithm.** Any new signing or verification path needs test
   vectors in Rust. Where there is a JS counterpart, vectors there too, including the
-  Blake3-hex signing rule.
+  Blake3-hex signing rule and its domain preimage (`"keystone/v1/" + kind + 0x00 + hex`).
 - **Validate at the boundary.** Any value arriving from a remote peer — hash, chunk size,
   chunk index, message type — must be checked before use. See `validate_hash`,
   `checked_mul`, and the `begin_fetch` / `write_chunk` bounds checks as the pattern.

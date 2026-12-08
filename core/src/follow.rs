@@ -3,8 +3,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     error::KeystoneError,
-    identity::{Identity, SignedMessage},
+    identity::{Identity, Legacy, SignatureKind, SignedMessage},
 };
+
+/// Bound on a revocation record's content, checked before parsing.
+const MAX_REVOCATION_LEN: usize = 4096;
 
 /// The semantic payload inside a follow record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,8 +17,8 @@ pub struct FollowPayload {
     pub timestamp: u64,   // unix seconds
 }
 
-/// A follow record is just a signed message whose content is a FollowPayload.
-/// Reuses Week 1's primitive — no new cryptography needed.
+/// A follow record is a signed message whose content is a FollowPayload, signed as
+/// `SignatureKind::Follow`.
 pub type FollowRecord = SignedMessage;
 
 /// Create and sign a follow relationship.
@@ -28,7 +31,10 @@ pub fn create_follow(identity: &Identity, followee_pubkey: &str) -> FollowRecord
             .unwrap()
             .as_secs(),
     };
-    identity.sign(&serde_json::to_string(&payload).unwrap())
+    identity.sign_as(
+        SignatureKind::Follow,
+        &serde_json::to_string(&payload).unwrap(),
+    )
 }
 
 /// The payload inside a revocation record.
@@ -39,7 +45,8 @@ pub struct RevocationPayload {
     pub timestamp: u64,
 }
 
-/// A revocation record is a SignedMessage whose content is a RevocationPayload.
+/// A revocation record is a SignedMessage whose content is a RevocationPayload, signed as
+/// `SignatureKind::Revocation`.
 /// The key holder signs their own key out of existence — proves they authorized it.
 pub type RevocationRecord = SignedMessage;
 
@@ -53,7 +60,33 @@ pub fn create_revocation(identity: &Identity, reason: &str) -> RevocationRecord 
             .unwrap()
             .as_secs(),
     };
-    identity.sign(&serde_json::to_string(&payload).unwrap())
+    identity.sign_as(
+        SignatureKind::Revocation,
+        &serde_json::to_string(&payload).unwrap(),
+    )
+}
+
+/// Check a revocation record: it is signed as a revocation, and by the very key it revokes.
+/// A follow record, or anything else that key signed, does not pass as a revocation.
+///
+/// `legacy` says whether a record signed in the old form, with no kind, is still taken.
+/// Revocations already published are in the old form, and refusing them would bring revoked
+/// keys back, so verifiers of revocations pass `Legacy::Accept` for good.
+pub fn verify_revocation(
+    record: &RevocationRecord,
+    legacy: Legacy,
+) -> Result<RevocationPayload, KeystoneError> {
+    if record.content.len() > MAX_REVOCATION_LEN {
+        return Err(KeystoneError::Request("revocation is too long".into()));
+    }
+    record.verify_as(SignatureKind::Revocation, legacy)?;
+    let payload: RevocationPayload = serde_json::from_str(&record.content)?;
+    if payload.revoked_key != record.author {
+        return Err(KeystoneError::Request(
+            "a key can only revoke itself".into(),
+        ));
+    }
+    Ok(payload)
 }
 
 /// DHT key format for revocation records.
@@ -72,9 +105,11 @@ impl FollowStore {
         Self::default()
     }
 
-    /// Add a follow record — verifies the signature before accepting it.
-    pub fn add(&mut self, record: FollowRecord) -> Result<(), KeystoneError> {
-        record.verify()?;
+    /// Add a follow record — verifies it is signed as a follow before accepting it.
+    ///
+    /// `legacy` says whether a record signed in the old form, with no kind, is still taken.
+    pub fn add(&mut self, record: FollowRecord, legacy: Legacy) -> Result<(), KeystoneError> {
+        record.verify_as(SignatureKind::Follow, legacy)?;
         self.records.push(record);
         Ok(())
     }
@@ -100,7 +135,8 @@ mod tests {
     fn revocation_signature_verifies() {
         let identity = Identity::generate();
         let record = create_revocation(&identity, "test revocation");
-        assert!(record.verify().is_ok());
+        let payload = verify_revocation(&record, Legacy::Reject).unwrap();
+        assert_eq!(payload.revoked_key, identity.public_key_hex());
     }
 
     #[test]
@@ -119,7 +155,7 @@ mod tests {
         // Swap in a different key's signature
         let other = Identity::generate();
         record.author = other.public_key_hex();
-        assert!(record.verify().is_err());
+        assert!(verify_revocation(&record, Legacy::Accept).is_err());
     }
 
     #[test]

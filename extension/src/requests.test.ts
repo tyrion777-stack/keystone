@@ -25,7 +25,7 @@ function request(over: Record<string, unknown> = {}, seed = service) {
     kind: 'keystone.request', v: 1, service: 'Front desk', origin: ORIGIN, purpose: 'link',
     nonce: 'a1'.repeat(16), issued_at: NOW - 10, expires_at: NOW + 110, ...over,
   };
-  return signMessage(seed, JSON.stringify(r));
+  return signMessage(seed, 'request', JSON.stringify(r));
 }
 
 describe('prepareSignIn', () => {
@@ -33,8 +33,10 @@ describe('prepareSignIn', () => {
     const challenge = 'ab'.repeat(32);
     const p = await prepareSignIn(challenge, ORIGIN);
     expect(p.kind).toBe('sign-in');
-    const signed = signMessage(person, await contentToSign(p, {}));
-    expect(await verifySignIn(signed, ORIGIN, challenge)).toBe(keyOf(person));
+    const { kind, content } = await contentToSign(p, {});
+    expect(kind).toBe('signin');
+    const signed = signMessage(person, kind, content);
+    expect(await verifySignIn(signed, ORIGIN, challenge, 'reject')).toBe(keyOf(person));
     await expect(verifySignIn(signed, 'https://other.example.com', challenge)).rejects.toThrow();
   });
 
@@ -62,7 +64,7 @@ describe('prepareApproval', () => {
     await expect(prepareApproval(request(), ORIGIN, {}, NOW + 1000)).rejects.toBeInstanceOf(Refused);
     const tampered = { ...request(), content: request({ purpose: 'check-in' }).content };
     await expect(prepareApproval(tampered, ORIGIN, {}, NOW)).rejects.toBeInstanceOf(Refused);
-    const notRequest = signMessage(service, JSON.stringify({ kind: 'keystone.approval' }));
+    const notRequest = signMessage(service, 'request', JSON.stringify({ kind: 'keystone.approval' }));
     await expect(prepareApproval(notRequest, ORIGIN, {}, NOW)).rejects.toBeInstanceOf(Refused);
     for (const bad of [null, 'x', {}, { author: 1 }, { ...request(), signature: 'x'.repeat(9000) }]) {
       await expect(prepareApproval(bad, ORIGIN, {}, NOW)).rejects.toBeInstanceOf(Refused);
@@ -82,8 +84,10 @@ describe('contentToSign and pinning', () => {
   it('signs an approval the service accepts, and pins on first approval only', async () => {
     const issued = request();
     const p = await prepareApproval(issued, ORIGIN, {}, NOW);
-    const approval = signMessage(person, await contentToSign(p, {}, NOW));
-    expect(await verifyApproval(approval, issued, NOW)).toMatchObject({ person: keyOf(person), purpose: 'link' });
+    const { kind, content } = await contentToSign(p, {}, NOW);
+    expect(kind).toBe('approval');
+    const approval = signMessage(person, kind, content);
+    expect(await verifyApproval(approval, issued, NOW, 'reject')).toMatchObject({ person: keyOf(person), purpose: 'link', form: 'domain' });
 
     const pins = pinAfterApproval(p, {}, NOW);
     expect(pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW } });
