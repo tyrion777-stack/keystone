@@ -1,6 +1,6 @@
 # Relay Nodes + Content Encryption — Implementation Plan
 
-Phase 5 items 2 and 3. Relay first (pure network plumbing), encryption second (touches Identity, ContentStore, and the chunk protocol).
+Phase 5 (in `TASKS.md`), the relay and content-encryption items. Relay first (pure network plumbing), encryption second (touches Identity, ContentStore, and the chunk protocol).
 
 ---
 
@@ -60,12 +60,16 @@ No new infrastructure — bootstrap doubles as relay.
 
 ### Subtasks
 
-- [ ] Add `relay`, `dcutr` to Cargo.toml features
-- [ ] Add `relay::client::Behaviour` + `dcutr::Behaviour` to `KeystoneBehaviour`
-- [ ] Wire `.with_relay_client()?` into swarm builder
-- [ ] `node.rs`: request relay reservation post-bootstrap, advertise relay addr in DHT
-- [ ] `bootstrap.rs`: add relay server behaviour
-- [ ] Redeploy bootstrap node
+- [x] Add `relay`, `dcutr` to Cargo.toml features
+- [x] Add `relay::client::Behaviour` + `dcutr::Behaviour` to `KeystoneBehaviour`
+- [x] Wire `.with_relay_client()?` into swarm builder
+- [ ] **Half done.** `node.rs`: request relay reservation post-bootstrap — done
+      (`listen_on` the circuit address, `ReservationReqAccepted` logged). Advertise
+      relay addr in DHT — not done: the identity record maps the public key to the
+      peer ID only, with no addresses.
+- [x] `bootstrap.rs`: add relay server behaviour (`relay_server` is in
+      `KeystoneBehaviour`, so every node built from it can also serve as a relay)
+- [ ] Redeploy bootstrap node (the running node predates relay support)
 
 ---
 
@@ -136,7 +140,7 @@ DHT peer records gain the X25519 public key so senders can look up any peer's en
 
 **`core/src/bin/node.rs`** — when serving content: check if stored blob is encrypted; send ciphertext chunks as-is (recipient decrypts on reassembly). When fetching: reassemble chunks, then decrypt.
 
-### Scope for Phase 5
+### Scope for Phase 5 (TASKS.md)
 
 - Single recipient (direct private files): fully implemented
 - Public content: unencrypted, unchanged
@@ -144,9 +148,12 @@ DHT peer records gain the X25519 public key so senders can look up any peer's en
 
 ### Subtasks
 
-- [ ] Add X25519 keypair to `Identity` — generate, load, save
+- [x] Add X25519 keypair to `Identity` — generate, load, save (new identities get a
+      random one; old key files and `from_private_key_hex` derive it from the Ed25519
+      seed, so it is not always separate as planned above)
 - [ ] Update DHT records to include X25519 public key
-- [ ] `encrypt_for` / `decrypt` functions
+- [x] `encrypt_for` / `decrypt` functions (`core/src/encryption.rs`, unit-tested; not
+      called by anything else yet)
 - [ ] `ContentStore::store_encrypted` — stores ciphertext, returns plaintext hash
 - [ ] `ChunkResponse`: add `encrypted` flag
 - [ ] `node.rs`: serve encrypted blobs correctly, decrypt on fetch completion
