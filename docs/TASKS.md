@@ -144,6 +144,12 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
       does not close.
 - [x] Popup UI — setup flow (import existing key hex or generate new),
       backup prompt for generated keys, lock/unlock, pubkey display with copy.
+- [x] New passwords: at least 12 characters (Unicode code points), checked in the popup
+      and in the worker, with a strength meter. Keys stored under an older, shorter
+      password still unlock.
+- [x] Backup key masked by default, with Reveal and Copy; cleared on Continue and
+      when the popup closes.
+- [ ] Change password (so older passwords under 12 characters can be replaced), issue #34
 - [x] Icons (16/48/128px)
 - [ ] Import from .keystone file (Argon2id compat) — Layer 3
 - [ ] Cross-device sync via QR export/import — Layer 3

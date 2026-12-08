@@ -53,10 +53,20 @@
     .backup-box small { color: #555; font-size: 11px; display: block; margin-bottom: 8px; }
     .backup-key {
       font-family: monospace; font-size: 10px;
-      word-break: break-all; user-select: all;
+      word-break: break-all;
       background: #fff; border-radius: 4px; padding: 6px;
-      border: 1px solid #fde047;
+      border: 1px solid #fde047; margin-bottom: 8px;
     }
+    .backup-actions { display: flex; gap: 8px; }
+    .backup-actions .btn { margin-bottom: 0; }
+    .strength { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; min-height: 16px; }
+    .strength-bar { flex: 1; height: 4px; border-radius: 2px; background: #e5e7eb; overflow: hidden; }
+    .strength-fill { display: block; height: 100%; width: 0; background: #dc2626; }
+    .strength-label { font-size: 11px; color: #555; min-width: 70px; text-align: right; }
+    .strength[data-score="1"] .strength-fill { width: 25%; background: #ea580c; }
+    .strength[data-score="2"] .strength-fill { width: 50%; background: #ca8a04; }
+    .strength[data-score="3"] .strength-fill { width: 75%; background: #16a34a; }
+    .strength[data-score="4"] .strength-fill { width: 100%; background: #15803d; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -69,7 +79,11 @@
     <label for="s-privkey">Existing private key hex (leave blank to generate new)</label>
     <input id="s-privkey" type="password" placeholder="64-char hex — optional">
     <label for="s-pw">Password</label>
-    <input id="s-pw" type="password" placeholder="Protect your key">
+    <input id="s-pw" type="password" placeholder="At least 12 characters">
+    <div class="strength" id="s-strength" data-score="0" aria-live="polite">
+      <span class="strength-bar"><span class="strength-fill"></span></span>
+      <span class="strength-label" id="s-strength-label"></span>
+    </div>
     <label for="s-pw2">Confirm password</label>
     <input id="s-pw2" type="password" placeholder="Repeat password">
     <button class="btn" id="s-submit">Set Up Keystone</button>
@@ -82,6 +96,10 @@
       <strong>Save your private key</strong>
       <small>This is the only way to restore your identity on another device or in the CLI. Store it somewhere safe.</small>
       <div class="backup-key" id="backup-key"></div>
+      <div class="backup-actions">
+        <button class="btn btn-ghost" id="backup-reveal" type="button">Reveal</button>
+        <button class="btn btn-ghost" id="backup-copy" type="button">Copy</button>
+      </div>
     </div>
     <button class="btn" id="backup-done">I've saved it — continue</button>
   </div>
