@@ -1,6 +1,8 @@
 use thiserror::Error;
 
+/// More kinds of error may be added in any release, so a `match` on this needs a `_` arm.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum KeystoneError {
     #[error("Invalid signature")]
     InvalidSignature,
@@ -10,6 +12,9 @@ pub enum KeystoneError {
 
     #[error("Service request check failed: {0}")]
     Request(String),
+
+    #[error("Pairing check failed: {0}")]
+    Pairing(String),
 
     #[error("Passkey check failed: {0}")]
     WebAuthn(String),

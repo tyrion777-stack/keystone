@@ -9,10 +9,23 @@
 //! the old form, made with no kind; `"reject"` takes the domain-separated form only. Any other
 //! value is a bad call. Every check answers with `form`: `"domain"` or `"legacy"`, the form of
 //! the signature it checked.
+//!
+//! Pairing (`docs/PAIRING.md`) has its own calls, all named `pair_…` or `verify_pair_…`. They
+//! never take `legacy`: pairing takes the domain-separated form only. WebAssembly has no
+//! source of randomness here, so every call that needs random bytes takes them from the caller,
+//! as hex, and refuses any other length.
+//!
+//! The three calls a service makes on a session (`pair_claim`, `pair_confirm`, and
+//! `pair_issue` before them) hand the session back as JSON for the service to store. A call
+//! the session refuses is still `{"ok":true}`: it ran, and the session it hands back may have
+//! changed. Look at `accepted`. When `accepted` is false, `refusal` names why. When `session`
+//! is `null` the pairing is over and the stored session must be deleted.
 
 use keystone_core::{
-    KeystoneError, Legacy, PublicKey, ServiceRequest, SignatureKind, SignedMessage,
-    key_fingerprint, sign_in_content, verify_approval, verify_sign_in,
+    KeystoneError, Legacy, PairExpected, PairIssue, PairRefusal, PairingSession, PublicKey,
+    Purpose, ServiceRequest, SignatureKind, SignedMessage, key_fingerprint, open_pair_envelope,
+    pair_code, pair_confirm_content, pair_content, seal_pair_claim, sign_in_content,
+    verify_approval, verify_pair_claim, verify_sign_in,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +52,8 @@ impl From<LegacyArg> for Legacy {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
     /// Check a service's signed request at `now` (Unix seconds). Also returns the text the
-    /// person signs to approve it. `request` in the answer carries `relay` and `channel` when
+    /// person signs to approve it, except for a pair request, which has none: there
+    /// `approval_content` is left out. `request` in the answer carries `relay` and `channel` when
     /// the service signed them, and neither key when it did not.
     VerifyRequest {
         signed: SignedMessage,
@@ -75,6 +89,76 @@ enum Call {
     },
     /// The fingerprint of a public key given in wire form: what a person compares by eye.
     KeyFingerprint { key: String },
+    /// The new device: the text to sign, as kind `pair`, to claim the pairing that the pair
+    /// request `signed` opens, for the device's own key `pubkey` (wire form). `nonce` is 16
+    /// fresh random bytes, hex. `ts` is the device's clock, and `now` too unless they differ.
+    PairContent {
+        signed: SignedMessage,
+        now: u64,
+        pubkey: String,
+        nonce: String,
+        ts: u64,
+    },
+    /// The existing device: check a claim against the pair request `signed`, at `now`.
+    /// Answers with the new key, its fingerprint and the claim's hash. It does not answer
+    /// with the code: the existing device never shows it.
+    VerifyPairClaim {
+        claim: SignedMessage,
+        signed: SignedMessage,
+        now: u64,
+    },
+    /// The new device: the 6-digit code for its own claim, from the claim's content hash.
+    PairCode { claim_hash: String },
+    /// The existing device: the text to sign, as kind `pair`, to confirm a claim.
+    PairConfirmContent {
+        pairing_id: String,
+        claim_hash: String,
+    },
+    /// The service: open a pairing. `random` is 48 fresh random bytes, hex. Answers with the
+    /// session to store, the pairing id, the claim token, and `request`: the text of the pair
+    /// request, for the service to sign as kind `request`.
+    PairIssue {
+        service: String,
+        origin: String,
+        relay: String,
+        account: String,
+        init_key: String,
+        lifetime_secs: u64,
+        random: String,
+        now: u64,
+    },
+    /// The service: a claim arrives. `key_registered` says whether the claim's author already
+    /// belongs to any account: look it up before the call.
+    PairClaim {
+        session: PairingSession,
+        claim_token: String,
+        claim: SignedMessage,
+        key_registered: bool,
+        now: u64,
+    },
+    /// The service: a confirmation arrives.
+    PairConfirm {
+        session: PairingSession,
+        claim_token: String,
+        code: String,
+        confirm_sig: SignedMessage,
+        now: u64,
+    },
+    /// The existing device: open an envelope from the relay with `esk`, its one-time X25519
+    /// secret (32 bytes, hex). The claim that comes out is not yet checked.
+    PairOpen {
+        envelope: String,
+        esk: String,
+        pairing_id: String,
+    },
+    /// The new device: seal its signed claim to `epk` from the QR code. `random` is 44 fresh
+    /// random bytes, hex.
+    PairSeal {
+        claim: SignedMessage,
+        epk: String,
+        pairing_id: String,
+        random: String,
+    },
 }
 
 /// Answer one call. Never panics: a bad call is an error answer.
@@ -99,13 +183,17 @@ fn run(call: Call) -> Result<Value, KeystoneError> {
             legacy,
         } => {
             let verified = ServiceRequest::verify(&signed, now, legacy.into())?;
-            json!({
+            let mut answer = json!({
                 "service_key": verified.service_key.to_wire(),
                 "request": verified.request,
                 "hash": verified.hash,
-                "approval_content": verified.approval_content()?,
                 "form": form(&signed, SignatureKind::Request, legacy)?,
-            })
+            });
+            // A pair request is answered with a claim. It has no approval to sign.
+            if verified.request.purpose != Purpose::Pair {
+                answer["approval_content"] = json!(verified.approval_content()?);
+            }
+            answer
         }
         Call::SignInContent { origin, challenge } => {
             json!({ "content": sign_in_content(&origin, &challenge)? })
@@ -146,7 +234,149 @@ fn run(call: Call) -> Result<Value, KeystoneError> {
         Call::KeyFingerprint { key } => {
             json!({ "fingerprint": key_fingerprint(&PublicKey::from_wire(&key)?) })
         }
+        Call::PairContent {
+            signed,
+            now,
+            pubkey,
+            nonce,
+            ts,
+        } => {
+            let expected = pair_expected(&signed, now)?;
+            let pubkey = PublicKey::from_wire(&pubkey)?;
+            json!({ "content": pair_content(&expected, &pubkey, &random(&nonce, "nonce")?, ts)? })
+        }
+        Call::VerifyPairClaim { claim, signed, now } => {
+            let verified = verify_pair_claim(&claim, &pair_expected(&signed, now)?, now)?;
+            json!({
+                "new_key": verified.new_key.to_wire(),
+                "claim_hash": verified.claim_hash,
+                "fingerprint": verified.fingerprint,
+            })
+        }
+        Call::PairCode { claim_hash } => json!({ "code": pair_code(&claim_hash)? }),
+        Call::PairConfirmContent {
+            pairing_id,
+            claim_hash,
+        } => json!({ "content": pair_confirm_content(&pairing_id, &claim_hash)? }),
+        Call::PairIssue {
+            service,
+            origin,
+            relay,
+            account,
+            init_key,
+            lifetime_secs,
+            random: random_hex,
+            now,
+        } => {
+            let init_key = PublicKey::from_wire(&init_key)?;
+            let issued = PairingSession::issue(
+                &PairIssue {
+                    service: &service,
+                    origin: &origin,
+                    relay: &relay,
+                    account: &account,
+                    init_key: &init_key,
+                    lifetime_secs,
+                },
+                &random(&random_hex, "random")?,
+                now,
+            )?;
+            json!({
+                "session": issued.session,
+                "pairing_id": issued.pairing_id,
+                "claim_token": issued.claim_token,
+                "request": serde_json::to_string(&issued.request)?,
+            })
+        }
+        Call::PairClaim {
+            mut session,
+            claim_token,
+            claim,
+            key_registered,
+            now,
+        } => {
+            // A claim that passes is signed by the key it names, in its one wire spelling:
+            // the caller's lookup of `claim.author` was a lookup of that key.
+            let result = session.claim(&claim_token, &claim, now, |_| key_registered);
+            session_answer(
+                &session,
+                result.map(|claimed| {
+                    json!({
+                        "new_key": claimed.new_key.to_wire(),
+                        "claim_hash": claimed.claim_hash,
+                        "fingerprint": claimed.fingerprint,
+                    })
+                }),
+            )
+        }
+        Call::PairConfirm {
+            mut session,
+            claim_token,
+            code,
+            confirm_sig,
+            now,
+        } => {
+            let result = session.confirm(&claim_token, &code, &confirm_sig, now);
+            session_answer(
+                &session,
+                result.map(|confirmed| {
+                    json!({ "new_key": confirmed.new_key.to_wire(), "event": confirmed.event })
+                }),
+            )
+        }
+        Call::PairOpen {
+            envelope,
+            esk,
+            pairing_id,
+        } => json!({ "claim": open_pair_envelope(&envelope, &random(&esk, "esk")?, &pairing_id)? }),
+        Call::PairSeal {
+            claim,
+            epk,
+            pairing_id,
+            random: random_hex,
+        } => json!({
+            "envelope": seal_pair_claim(&claim, &epk, &pairing_id, &random(&random_hex, "random")?)?,
+        }),
     })
+}
+
+/// What a claim must say, from the signed pair request. The request is checked here, in the
+/// domain-separated form only, at `now`.
+fn pair_expected(signed: &SignedMessage, now: u64) -> Result<PairExpected, KeystoneError> {
+    PairExpected::from_request(&ServiceRequest::verify(signed, now, Legacy::Reject)?)
+}
+
+/// Exactly `N` bytes from the caller, as lowercase hex. Fewer or more is refused.
+fn random<const N: usize>(hex_text: &str, what: &str) -> Result<[u8; N], KeystoneError> {
+    let lower = hex_text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let mut bytes = [0u8; N];
+    if hex_text.len() != N * 2 || !lower || hex::decode_to_slice(hex_text, &mut bytes).is_err() {
+        return Err(KeystoneError::Pairing(format!(
+            "{what} must be exactly {N} bytes of lowercase hex"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// The answer to a call on a session: the session as it now is (`null` once it is over), and
+/// either what the call gave or why it was refused.
+fn session_answer(session: &PairingSession, result: Result<Value, PairRefusal>) -> Value {
+    let (mut answer, accepted) = match result {
+        Ok(value) => (value, true),
+        Err(refusal) => (
+            json!({ "refusal": refusal.as_str(), "reason": refusal.to_string() }),
+            false,
+        ),
+    };
+    answer["accepted"] = json!(accepted);
+    answer["session"] = if session.is_closed() {
+        Value::Null
+    } else {
+        json!(session)
+    };
+    answer
 }
 
 /// Which form `signed` verifies in, as `kind`: `"domain"` or `"legacy"`.

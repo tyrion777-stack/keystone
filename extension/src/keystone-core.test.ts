@@ -52,7 +52,7 @@ describe('keystone-core (WebAssembly)', () => {
     expect(v.serviceKey).toBe(c.signed.author);
     expect(v.request.service).toBe('Front desk');
     expect(v.request.origin).toBe('https://desk.example.com');
-    expect(JSON.parse(v.approvalContent)).toMatchObject({ kind: 'keystone.approval', request: c.signed.content_hash });
+    expect(JSON.parse(v.approvalContent as string)).toMatchObject({ kind: 'keystone.approval', request: c.signed.content_hash });
   });
 
   it('answers bad input with an error, many times over, without leaking or breaking', async () => {

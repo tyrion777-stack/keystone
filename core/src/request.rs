@@ -23,6 +23,12 @@
 //! request, in a QR or a link, is not part of it and must be ignored. Both are present or both
 //! are absent, and a request without them is the same bytes it always was.
 //!
+//! A request to pair a new device has the purpose `pair`. It is not approved: the new device
+//! answers it with a pair claim (`crate::pair`), so `approve` refuses it. A pair request always
+//! carries a `pairing_id`, a nonce of exactly 32 bytes, and a reply whose `channel` is that
+//! `pairing_id`, and it lives at most `MAX_PAIR_LIFETIME_SECS`. No other request may carry a
+//! `pairing_id`. Build one with `ServiceRequest::new_pair`.
+//!
 //! The service name is only a label. Anyone can sign a request that claims any name; what the
 //! person can trust is the service's key, pinned on first link.
 
@@ -30,7 +36,7 @@ use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::KeystoneError;
-use crate::identity::{self, Identity, Legacy, SignatureKind, SignedMessage};
+use crate::identity::{self, Identity, Legacy, SignatureForm, SignatureKind, SignedMessage};
 use crate::key::PublicKey;
 
 pub const REQUEST_KIND: &str = "keystone.request";
@@ -39,10 +45,16 @@ const VERSION: u32 = 1;
 
 /// The longest a request may stay valid.
 pub const MAX_LIFETIME_SECS: u64 = 600;
+/// The longest a pair request, and so a whole pairing, may stay valid.
+pub const MAX_PAIR_LIFETIME_SECS: u64 = 120;
 /// Clocks on phones and desks disagree; this much is tolerated either way.
 pub const CLOCK_SKEW_SECS: u64 = 60;
 
 const NONCE_BYTES: usize = 16;
+/// The nonce of a pair request is exactly this long.
+pub const PAIR_NONCE_BYTES: usize = 32;
+/// A pairing id is exactly this long: lowercase hex of this many bytes.
+pub const PAIRING_ID_BYTES: usize = 16;
 const MAX_NONCE_HEX: usize = 128;
 const MAX_SERVICE_NAME_CHARS: usize = 64;
 const MAX_ORIGIN_LEN: usize = 256;
@@ -64,6 +76,9 @@ pub enum Purpose {
     CheckIn,
     /// Sign the text in `payload`.
     Sign,
+    /// Pair a new device with the account. Answered with a pair claim (`crate::pair`), never
+    /// with an approval.
+    Pair,
 }
 
 /// What a service asks of a person. Signed by the service as a `SignedMessage`.
@@ -103,6 +118,14 @@ pub struct ServiceRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub channel: Option<String>,
+    /// The pairing this request opens: 16 bytes of lowercase hex, made by the service. Present
+    /// exactly when `purpose` is `pair`, and then `channel` is the same string.
+    #[serde(
+        default,
+        deserialize_with = "string_if_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pairing_id: Option<String>,
 }
 
 /// A reply field is a string or is left out. `null` is refused, so "no reply" has one spelling.
@@ -170,6 +193,43 @@ impl ServiceRequest {
             payload,
             relay: None,
             channel: None,
+            pairing_id: None,
+        };
+        request.validate(now)?;
+        Ok(request)
+    }
+
+    /// A new pair request: the purpose is `pair`, the answer goes to the channel `pairing_id`
+    /// on `relay`, and it is valid for `lifetime_secs` from `now`, at most
+    /// `MAX_PAIR_LIFETIME_SECS`.
+    ///
+    /// `pairing_id` and `nonce` come from the caller, who must draw them fresh from a
+    /// cryptographic random source for every request. Nothing here draws randomness.
+    pub fn new_pair(
+        service: &str,
+        origin: &str,
+        relay: &str,
+        pairing_id: &str,
+        nonce: &[u8; PAIR_NONCE_BYTES],
+        now: u64,
+        lifetime_secs: u64,
+    ) -> Result<Self, KeystoneError> {
+        let expires_at = now
+            .checked_add(lifetime_secs)
+            .ok_or_else(|| KeystoneError::Request("lifetime overflows".into()))?;
+        let request = Self {
+            kind: REQUEST_KIND.into(),
+            v: VERSION,
+            service: service.into(),
+            origin: origin.into(),
+            purpose: Purpose::Pair,
+            nonce: hex::encode(nonce),
+            issued_at: now,
+            expires_at,
+            payload: None,
+            relay: Some(relay.into()),
+            channel: Some(pairing_id.into()),
+            pairing_id: Some(pairing_id.into()),
         };
         request.validate(now)?;
         Ok(request)
@@ -194,6 +254,7 @@ impl ServiceRequest {
     /// Check a signed request: signature, every field, and that it is valid at `now`.
     ///
     /// `legacy` says whether a request signed in the old form, with no kind, is still taken.
+    /// A pair request in the old form is refused under either setting.
     pub fn verify(
         signed: &SignedMessage,
         now: u64,
@@ -202,9 +263,14 @@ impl ServiceRequest {
         if signed.content.len() > MAX_CONTENT_LEN {
             return Err(KeystoneError::Request("request is too long".into()));
         }
-        signed.verify_as(SignatureKind::Request, legacy)?;
+        let form = signed.verify_as(SignatureKind::Request, legacy)?;
         let request: ServiceRequest = serde_json::from_str(&signed.content)
             .map_err(|e| KeystoneError::Request(format!("not a request: {e}")))?;
+        // No pair request was ever signed in the old form, so none is taken in it, whatever
+        // `legacy` says.
+        if request.purpose == Purpose::Pair && form == SignatureForm::Legacy {
+            return Err(KeystoneError::InvalidSignature);
+        }
         request.validate(now)?;
         Ok(VerifiedRequest {
             service_key: PublicKey::from_wire(&signed.author)?,
@@ -247,12 +313,30 @@ impl ServiceRequest {
             _ => return fail("relay and channel come together or not at all"),
         }
 
+        match (&self.purpose, &self.pairing_id) {
+            (Purpose::Pair, None) => return fail("a pair request needs a pairing_id"),
+            (Purpose::Pair, Some(pairing_id)) => {
+                validate_pairing_id(pairing_id)?;
+                if self.nonce.len() != PAIR_NONCE_BYTES * 2 {
+                    return fail("the nonce of a pair request must be exactly 32 bytes");
+                }
+                if self.expires_at - self.issued_at > MAX_PAIR_LIFETIME_SECS {
+                    return fail("a pair request lives at most 120 seconds");
+                }
+                if self.relay.is_none() || self.channel.as_ref() != Some(pairing_id) {
+                    return fail("a pair request needs a relay, and its pairing_id as channel");
+                }
+            }
+            (_, Some(_)) => return fail("only a pair request has a pairing_id"),
+            (_, None) => {}
+        }
+
         match (&self.purpose, &self.payload) {
             (Purpose::Sign, None) => fail("a sign request needs a payload"),
             (Purpose::Sign, Some(p)) if p.is_empty() || p.len() > MAX_PAYLOAD_LEN => {
                 fail("payload must be 1 to 2048 bytes")
             }
-            (Purpose::Link | Purpose::CheckIn, Some(_)) => {
+            (Purpose::Link | Purpose::CheckIn | Purpose::Pair, Some(_)) => {
                 fail("only a sign request has a payload")
             }
             _ => Ok(()),
@@ -262,6 +346,9 @@ impl ServiceRequest {
 
 impl VerifiedRequest {
     /// The person approves this request, signing as `SignatureKind::Approval`.
+    ///
+    /// A pair request is refused: it is answered with a pair claim (`crate::pair`), which
+    /// names the new device's key. An approval names no key, so it must never stand in for one.
     pub fn approve(&self, person: &Identity) -> Result<SignedMessage, KeystoneError> {
         Ok(person.sign_as(SignatureKind::Approval, &self.approval_content()?))
     }
@@ -269,7 +356,15 @@ impl VerifiedRequest {
     /// The text the person signs to approve this request, for a key held outside an
     /// `Identity` (a browser extension, a phone app). Sign
     /// `signing_preimage(SignatureKind::Approval, text)`.
+    ///
+    /// A pair request has no approval: this is an error for one, and so are `approve` and
+    /// `passkey_challenge`.
     pub fn approval_content(&self) -> Result<String, KeystoneError> {
+        if self.request.purpose == Purpose::Pair {
+            return Err(KeystoneError::Request(
+                "a pair request is answered with a pair claim, not an approval".into(),
+            ));
+        }
         let content = ApprovalContent {
             kind: APPROVAL_KIND.into(),
             v: VERSION,
@@ -302,6 +397,11 @@ pub fn verify_approval(
     legacy: Legacy,
 ) -> Result<VerifiedApproval, KeystoneError> {
     let request = ServiceRequest::verify(issued, now, legacy)?;
+    if request.request.purpose == Purpose::Pair {
+        return Err(KeystoneError::Request(
+            "a pair request is answered with a pair claim, not an approval".into(),
+        ));
+    }
     if approval.content.len() > MAX_CONTENT_LEN {
         return Err(KeystoneError::Request("approval is too long".into()));
     }
@@ -463,6 +563,23 @@ pub(crate) fn validate_channel(channel: &str) -> Result<(), KeystoneError> {
             "channel must be 8 to 128 of A-Z a-z 0-9 _ -".into(),
         ))
     }
+}
+
+/// A pairing id: exactly 16 bytes of lowercase hex.
+pub(crate) fn validate_pairing_id(pairing_id: &str) -> Result<(), KeystoneError> {
+    if pairing_id.len() == PAIRING_ID_BYTES * 2 && is_lower_hex(pairing_id) {
+        Ok(())
+    } else {
+        Err(KeystoneError::Request(
+            "pairing_id must be 16 bytes of lowercase hex".into(),
+        ))
+    }
+}
+
+/// Lowercase hex digits only. Says nothing about the length.
+pub(crate) fn is_lower_hex(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// 16 to 64 bytes of lowercase hex: a nonce, or a sign-in challenge.

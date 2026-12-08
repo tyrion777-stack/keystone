@@ -16,8 +16,8 @@ Now the kind is in the signed bytes:
 ```
 
 - `SignatureKind`: the closed list of kinds (`signin`, `request`, `approval`, `pair`,
-  `file-offer`, `grant`, `revocation`, `follow`). There is no generic kind. `pair`,
-  `file-offer` and `grant` are reserved for messages still to come.
+  `file-offer`, `grant`, `revocation`, `follow`). There is no generic kind. `file-offer`
+  and `grant` are reserved for messages still to come.
 - `Identity::sign_as(kind, content)` signs; `SignedMessage::verify_as(kind, legacy)` verifies
   and returns the `SignatureForm` it found. The verifier names the kind; it is never read from
   the message. The wire format of `SignedMessage` is unchanged.
@@ -67,8 +67,52 @@ request that names a reply. A service must not put reply fields in its requests 
 verifier that reads them (the app, the extension) is on 0.3.0. Requests without the fields are
 read by old and new builds alike.
 
+### Pairing a new device
+
+The old way to add a device let whoever saw the QR code add a key of their own: the request
+needed only the pairing id that the code carried, and the first to arrive won. The new protocol
+is in [`docs/PAIRING.md`](../docs/PAIRING.md). In this crate:
+
+- `Purpose::Pair` and `ServiceRequest::pairing_id`. A pair request carries a `pairing_id` (16
+  bytes of hex; no other request may), a nonce of exactly 32 bytes, a relay, and its
+  `pairing_id` as channel; it lives at most `MAX_PAIR_LIFETIME_SECS` (120) and is never taken in
+  the old signature form. `ServiceRequest::new_pair` builds one from a nonce the caller draws.
+- A pair request cannot be approved: `VerifiedRequest::approve`, `approval_content` and
+  `passkey_challenge` return an error for one, and `verify_approval` refuses an approval offered
+  for one.
+- `pair` (new module): `pair_content` and `verify_pair_claim` for the new device's claim,
+  signed as `SignatureKind::Pair`; `pair_code`, the 6-digit code made from the claim's hash;
+  `pair_confirm_content` and `verify_pair_confirm` for the confirmation the existing device
+  signs; `seal_pair_claim` and `open_pair_envelope`, which carry the claim past the relay
+  (X25519, HKDF-SHA256, AES-256-GCM).
+- `PairingSession`: the service's side as a state machine that serializes with serde and takes
+  the time and its random bytes from the caller. `issue`, `claim`, `confirm`, `cancel`; refusals
+  are `PairRefusal`. A confirmed pairing gives the new key and a `DeviceAdded` event.
+- Token and code comparisons are constant time (`subtle`, now a direct dependency).
+- `KeystoneError::Pairing(String)`.
+- The WebAssembly interface: `pair_content`, `verify_pair_claim`, `pair_code`,
+  `pair_confirm_content`, `pair_issue`, `pair_claim`, `pair_confirm`, `pair_open`, `pair_seal`.
+  Random bytes come from the caller, as hex, and any other length is refused. In JavaScript:
+  `pairContent`, `verifyPairClaim`, `pairCode`, `pairConfirmContent`, `pairIssue`, `pairClaim`,
+  `pairConfirm`, `pairOpen`, `pairSeal`; `Purpose` gains `'pair'` and `ServiceRequest` gains
+  `pairing_id?`.
+- Vectors: `test-vectors/pairing.json` (`gen_pairing.py`, in Python, with none of this crate's
+  code), for Ed25519 and P-256 phone keys, run in Rust, through the WebAssembly interface, in
+  the extension and in the app. Attack tests: `core/tests/pairing_attacks.rs`.
+
+The extension and the app do not pair this way yet; until they do they refuse a pair request
+rather than show it as something to approve. **A build older than 0.3.0 refuses a pair request**
+(unknown purpose, unknown field), so nothing old can be talked into answering one.
+
 ### Breaking
 
+- `KeystoneError` is `#[non_exhaustive]`: a `match` on it needs a `_` arm. New kinds of error
+  can then be added without another breaking release.
+- `Purpose` has a new variant, `Pair`, and `ServiceRequest` a new public field, `pairing_id`.
+  A `match` on `Purpose` needs a new arm; a `ServiceRequest` built field by field needs
+  `pairing_id: None`.
+- In JavaScript, `VerifiedRequest.approvalContent` is `string | null`: `null` for a pair
+  request. The WebAssembly `verify_request` leaves `approval_content` out for one.
 - `verify_sign_in`, `ServiceRequest::verify`, `verify_approval` and `FollowStore::add` take a
   `legacy: Legacy` argument. Pass `Legacy::Accept` to keep taking what you take today.
 - `ServiceRequest::sign`, `VerifiedRequest::approve`, `create_follow` and `create_revocation`

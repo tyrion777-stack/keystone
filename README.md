@@ -20,7 +20,7 @@ Everything is open source under the MIT licence.
 | [`extension/`](extension/) | The browser extension: a Keystone identity on every page |
 | [`app/`](app/) | The phone app (SvelteKit + Capacitor, Android) |
 | [`test-vectors/`](test-vectors/) | Shared test vectors every implementation must agree on, and the tools that make them |
-| [`docs/`](docs/) | Plans and design notes; start with [`HARDWARE_KEYS_PLAN.md`](docs/HARDWARE_KEYS_PLAN.md) and [`PHILOSOPHY.md`](docs/PHILOSOPHY.md) |
+| [`docs/`](docs/) | Plans and design notes; start with [`HARDWARE_KEYS_PLAN.md`](docs/HARDWARE_KEYS_PLAN.md) and [`PHILOSOPHY.md`](docs/PHILOSOPHY.md). Adding a second device: [`PAIRING.md`](docs/PAIRING.md) |
 
 ## Build and test
 

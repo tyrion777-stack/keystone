@@ -42,7 +42,7 @@ export type Pending =
 			kind: 'approve';
 			origin: string;
 			service: string;
-			purpose: Purpose;
+			purpose: Exclude<Purpose, 'pair'>;
 			payload: string | null;
 			serviceKey: string;
 			/** When this origin's key was first remembered; null the first time. */
@@ -203,6 +203,8 @@ export async function prepare(scan: Scan, pins: Pins, now?: number): Promise<Pen
 		throw e;
 	}
 	const r = verified.request;
+	// A pair request is never approved: it is answered with a pair claim, by another flow.
+	if (r.purpose === 'pair') throw new Refused('This app cannot answer a pairing request yet');
 	const pinned = pins[r.origin];
 	if (pinned && pinned.serviceKey !== verified.serviceKey) {
 		return { kind: 'blocked', origin: r.origin, service: r.service, serviceKey: verified.serviceKey, pinned };
@@ -239,7 +241,9 @@ export async function contentToSign(p: Pending, pins: Pins, now?: number): Promi
 	if (again.kind !== 'approve' || again.origin !== p.origin) {
 		throw new Refused('This service’s key changed; nothing was signed');
 	}
-	return { kind: 'approval', content: (await verifyRequest(p.signed, now)).approvalContent };
+	const content = (await verifyRequest(p.signed, now)).approvalContent;
+	if (content === null) throw new Refused('This app cannot answer a pairing request yet');
+	return { kind: 'approval', content };
 }
 
 /** Remember an origin's key the first time the person approves one of its requests. */
