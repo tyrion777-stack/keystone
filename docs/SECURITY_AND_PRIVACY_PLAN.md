@@ -58,6 +58,11 @@ Portable identity and traceable identity are the same thing by default.
 
 ### Fix — Per-App Subkeys (HD Key Derivation)
 
+> **Open owner decision D3 (not decided).** `TASKS.md` deferred per-app subkeys; this
+> plan ranks them priority 2. The recommendation, not yet approved, is per-site
+> *connect* approval now (a site sees the public key only after the user approves it)
+> and per-site subkeys later as a ticket of their own. See `TASKS.md`, D3.
+
 Derive a unique keypair per application from a single master keypair,
 using a deterministic derivation function (similar to BIP32 in Bitcoin).
 
@@ -278,7 +283,7 @@ through a standard interface.
 | Fix | Impact | Complexity | Priority |
 |---|---|---|---|
 | Encrypted key backup (cross-device sync) | High | Low | **1 — do now** |
-| Per-app subkeys (linkability) | High | Low | **2** |
+| Per-app subkeys (linkability) | High | Low | **2** (open: D3 in `TASKS.md`) |
 | DHT revocation | High | Medium | **3** |
 | Content encryption (X25519) | Medium | Medium | **4** |
 | Relay nodes (IP exposure) | Medium | Medium | **5** |
