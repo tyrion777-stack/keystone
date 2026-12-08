@@ -28,9 +28,8 @@ export function seedFromHex(hex: string): Uint8Array {
 // The old form, with no kind: blake3(challenge) → hex → ed25519.sign(utf8(hex), seed), as the
 // deprecated Identity::sign() in keystone-core does.
 //
-// Only for the old ks_sign and ks_add_device codes, which carry a bare challenge: the services
-// that issue them verify exactly these bytes, so they must not change until those flows are
-// retired. Never use it for anything else; everything else is signed with signMessage.
+// Only for the old ks_sign code, which carries a bare challenge: the services that issue it
+// verify exactly these bytes, so they must not change until that flow is retired. Never use it for anything else; everything else is signed with signMessage.
 export function signBareChallengeLegacy(seed: Uint8Array, challenge: string): string {
 	const hashHex = bytesToHex(blake3(new TextEncoder().encode(challenge)));
 	return bytesToHex(ed25519.sign(new TextEncoder().encode(hashHex), seed));

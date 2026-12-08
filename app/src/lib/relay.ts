@@ -10,6 +10,9 @@
 // into the room the signed relay and channel name. A wrong one is refused (4401), it cannot
 // send the answer anywhere else.
 //
+// A pairing claim (docs/PAIRING.md) is sent as its sealed envelope, the frame byte for byte, and
+// counts as delivered on a 1000 close only, with or without a secret (`strict`).
+//
 // Older codes that carry no secret keep the behaviour they always had (no join, any close is
 // done), which a relay serving legacy rooms still accepts.
 
@@ -18,6 +21,8 @@ export interface RelayTarget {
 	channel: string;
 	/** The phone's room secret, 64 lowercase hex; null only for an older code without one. */
 	secret: string | null;
+	/** Delivered on a 1000 close only, even without a secret. Set for a pairing claim. */
+	strict?: boolean;
 }
 
 /** The part of WebSocket this module uses, so tests can stand in for it. */
@@ -45,7 +50,7 @@ const WHY: Record<number, string> = {
 
 export function sendAnswer(
 	target: RelayTarget,
-	message: object,
+	message: object | string,
 	opts: { WebSocket?: SocketCtor; timeoutMs?: number } = {}
 ): Promise<void> {
 	const Ctor = opts.WebSocket ?? (globalThis.WebSocket as unknown as SocketCtor);
@@ -69,10 +74,10 @@ export function sendAnswer(
 			if (target.secret !== null) {
 				ws.send(JSON.stringify({ type: 'ks_join', role: 'phone', secret: target.secret }));
 			}
-			ws.send(JSON.stringify(message));
+			ws.send(typeof message === 'string' ? message : JSON.stringify(message));
 		};
 		ws.onclose = e => {
-			if (target.secret === null || e.code === DELIVERED) settle(null);
+			if (e.code === DELIVERED || (target.secret === null && target.strict !== true)) settle(null);
 			else settle(new Error(WHY[e.code] ?? `The relay closed without taking the answer (${e.code})`));
 		};
 		ws.onerror = () => settle(new Error('Could not reach relay'));

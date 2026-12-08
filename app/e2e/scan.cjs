@@ -1,4 +1,5 @@
-// Runs the built app (app/build) in Chrome and checks what a scanned link can get signed.
+// Runs the built app (app/build) in Chrome and checks what a scanned link can get signed,
+// including pairing this phone by a ks_pair code (docs/PAIRING.md).
 // Usage: a development build with the test link host (the relay below is on localhost, which
 // only development builds accept), then
 //   NODE_ENV=development VITE_KEYSTONE_LINK_HOST=links.example.com npx vite build --mode development
@@ -71,6 +72,7 @@ async function loadCore() {
   // A relay that speaks the room protocol (relay/src/lib.rs): an optional ks_join first, then
   // one answer, kept per channel with the secret it joined with, then a 1000 close.
   const relayed = new Map();
+  const raw = new Map();
   const joined = new Map();
   const relay = new WebSocketServer({ port: 8768, host: '127.0.0.1' });
   relay.on('connection', (ws, req) => ws.on('message', m => {
@@ -78,6 +80,7 @@ async function loadCore() {
     const msg = JSON.parse(m);
     if (msg.type === 'ks_join' && !joined.has(channel)) { joined.set(channel, msg); return; }
     relayed.set(channel, msg);
+    raw.set(channel, m.toString());
     ws.close(1000, 'delivered');
   }));
   const waitFor = async channel => {
@@ -200,6 +203,93 @@ async function loadCore() {
   await click('Approve');
   const legacy2 = await waitFor('channel-0009');
   check(joined.get('channel-0009')?.secret === SECRET && legacy2?.pubkey === pubkey, 'old code with a secret: joined, then answered');
+
+  await home();
+
+  // 8. Pairing (docs/PAIRING.md): a ks_pair code from the existing device. The phone shows the
+  //    origin, its own key and the expiry; on Approve it sends only a sealed envelope, after a
+  //    ks_join, and shows the code. The mock relay checks that the envelope opens with the
+  //    matching esk through keystone-core, and the service end takes the claim and the code.
+  const { x25519 } = await import(`${nm}/@noble/curves/ed25519.js`);
+  const esk = crypto.getRandomValues(new Uint8Array(32));
+  const epk = bytesToHex(x25519.getPublicKey(esk));
+  const initSeed = crypto.getRandomValues(new Uint8Array(32));
+  const issuePair = relayUrl => core({ op: 'pair_issue', service: 'Front desk', origin: ORIGIN, relay: relayUrl, account: 'account-0001',
+    init_key: bytesToHex(ed25519.getPublicKey(initSeed)), lifetime_secs: 120, random: hex(48), now: now() });
+  const issued = issuePair(RELAY);
+  check(issued.ok, 'service issued a pairing');
+  const pid = issued.pairing_id;
+  const pairReq = signAs(serviceKey, 'request', issued.request);
+  const started = Date.now();
+  await open(JSON.stringify({ type: 'ks_pair', v: 1, request: pairReq, epk, room: SECRET }));
+  await page.waitForFunction(() => /This phone's key [0-9a-f]{4}/.test(document.querySelector('.page').innerText));
+  t = await text();
+  const ownFp = core({ op: 'key_fingerprint', key: pubkey }).fingerprint;
+  check(t.includes('Add this phone to your account on') && t.includes('example.com'), 'pair: screen shows the origin and what it asks');
+  check(t.includes(`This phone's key ${ownFp}`), 'pair: screen shows this phone’s own key fingerprint');
+  check(t.includes('same key'), 'pair: the service key pinned by the earlier approval');
+  check(/Expires in \d+:\d\d/.test(t), 'pair: screen shows the expiry countdown');
+  check(!/\b\d{3} \d{3}\b/.test(t), 'pair: no code before the claim is sent');
+  await click('Approve');
+  const waitRaw = async channel => {
+    for (let i = 0; i < 100 && !raw.has(channel); i++) await new Promise(r => setTimeout(r, 50));
+    return raw.get(channel);
+  };
+  const envelope = await waitRaw(pid);
+  check(joined.get(pid)?.secret === SECRET && joined.get(pid)?.role === 'phone', 'pair: phone joined the room with its secret first');
+  check(typeof envelope === 'string' && !envelope.includes('keystone.pair') && !envelope.includes(pubkey), 'pair: only a sealed envelope crossed the relay');
+  const opened = core({ op: 'pair_open', envelope, esk: bytesToHex(esk), pairing_id: pid });
+  check(opened.ok, 'pair: the envelope opens with the matching esk (WASM pair_open)');
+  check(!core({ op: 'pair_open', envelope, esk: hex(32), pairing_id: pid }).ok, 'pair: and not with any other key');
+  check(!core({ op: 'pair_open', envelope, esk: bytesToHex(esk), pairing_id: hex(16) }).ok, 'pair: nor for another pairing');
+  const claimed = opened.ok ? core({ op: 'verify_pair_claim', claim: opened.claim, signed: pairReq, now: now() }) : {};
+  check(claimed.ok && claimed.new_key === pubkey && claimed.fingerprint === ownFp, 'pair: the claim verifies, for this phone’s key');
+  check(opened.ok && core({ op: 'verify_as', signed: opened.claim, kind: 'pair', legacy: 'reject' }).ok, 'pair: the claim is signed as kind pair');
+  await page.waitForFunction(() => document.querySelector('.pair-code')?.textContent.trim().length === 7);
+  const elapsed = (Date.now() - started) / 1000;
+  t = await text();
+  const code = claimed.ok ? core({ op: 'pair_code', claim_hash: claimed.claim_hash }).code : '';
+  check(code.length === 6 && t.includes(`${code.slice(0, 3)} ${code.slice(3)}`), 'pair: the screen shows the claim’s code');
+  check(t.includes('Type this code on your other device') && t.includes(ownFp), 'pair: and asks for it to be typed on the other device, beside its own key');
+  const atService = core({ op: 'pair_claim', session: issued.session, claim_token: issued.claim_token, claim: opened.claim, key_registered: false, now: now() });
+  check(atService.ok && atService.accepted, 'pair: the service takes the claim');
+  const confirmContent = core({ op: 'pair_confirm_content', pairing_id: pid, claim_hash: claimed.claim_hash }).content;
+  const done = core({ op: 'pair_confirm', session: atService.session, claim_token: issued.claim_token, code,
+    confirm_sig: signAs(initSeed, 'pair', confirmContent), now: now() });
+  check(done.ok && done.accepted && done.new_key === pubkey, 'pair: the code typed on the other device confirms it; the phone is added');
+  check(elapsed < 60, `pair: scan to code on screen in ${elapsed.toFixed(1)} s, well inside 120 s`);
+  results.push(`INFO pair: scan to code on screen took ${elapsed.toFixed(1)} s`);
+  await home();
+
+  // 9. The same key with another relay: flagged, and Approve stays off until the person accepts it.
+  const moved = issuePair('ws://127.0.0.1:8768');
+  const movedReq = signAs(serviceKey, 'request', moved.request);
+  await open(JSON.stringify({ type: 'ks_pair', v: 1, request: movedReq, epk, relaySecret: SECRET }));
+  t = await text();
+  check(t.includes('different relay') && t.includes('ws://127.0.0.1:8768'), 'pair: a changed relay is shown');
+  const approveDisabled = () => page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Approve')?.disabled);
+  check(await approveDisabled() === true, 'pair: changed relay: Approve is off');
+  await click('Approve');
+  await new Promise(r => setTimeout(r, 300));
+  check(!raw.has(moved.pairing_id), 'pair: changed relay: nothing sent without the OK');
+  await page.evaluate(() => document.querySelector('.relay-change input[type=checkbox]').click());
+  check(await approveDisabled() === false, 'pair: changed relay: Approve on after the explicit OK');
+  await click('Approve');
+  const movedEnvelope = await waitRaw(moved.pairing_id);
+  check(core({ op: 'pair_open', envelope: movedEnvelope, esk: bytesToHex(esk), pairing_id: moved.pairing_id }).ok, 'pair: changed relay accepted: sent and sealed');
+  check(await page.evaluate(() => JSON.parse(localStorage.getItem('ks_service_pins'))['https://desk.example.com'].relay) === 'ws://127.0.0.1:8768',
+    'pair: the accepted relay is remembered');
+  await home();
+
+  // 10. A pair request in a ks_request link, and the old ks_add_device code: refused, nothing sent.
+  const third = issuePair('ws://127.0.0.1:8768');
+  await open(keystoneLink(signAs(serviceKey, 'request', third.request)));
+  check((await text()).includes('without its pairing code'), 'pair request outside a ks_pair code refused');
+  await home();
+  await open(JSON.stringify({ type: 'ks_add_device', challenge: hex(32), origin: ORIGIN, relay: RELAY, pairingId: 'channel-0010' }));
+  check((await text()).includes('no longer accepted'), 'ks_add_device refused');
+  await new Promise(r => setTimeout(r, 300));
+  check(!relayed.has('channel-0010') && !relayed.has(third.pairing_id), 'refused codes: nothing sent');
 
   console.log(results.join('\n'));
   await browser.close(); server.close(); relay.close();

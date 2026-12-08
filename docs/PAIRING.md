@@ -94,7 +94,14 @@ stay in the extension's background worker.
 {"type":"ks_pair","v":1,"request":<the signed request>,"epk":"<64 hex>"}
 ```
 
-Nothing else. Where the answer goes is inside the signed request.
+Nothing else. Where the answer goes is inside the signed request. Where the relay gives the
+phone a room secret, the code also carries it, as `"relaySecret"` or under the relay's own name
+`"room"` (64 lowercase hex); the secret only lets P into the room the signed relay and channel
+name, so it need not be signed.
+
+The same code can travel as a link, the way the app takes signed requests: the request as
+base64url JSON in `request`, with `epk` (and `relaySecret` or `room`) beside it, in the fragment
+of the https App Link or the query of `keystone://sign`.
 
 ### 3. P claims
 
@@ -125,6 +132,32 @@ plaintext = {"author":…,"content":…,"content_hash":…,"signature":…}   th
 
 The envelope is at most 4096 bytes. P sends it to `channel` on `relay`, and shows the **code**
 and **its own key's fingerprint**.
+
+#### What the app does as P
+
+- It takes a `ks_pair` code with exactly the fields above and `v` 1; any other field, and
+  any relay or channel outside the signed request, is refused. The old `ks_add_device` code is
+  refused outright, and a pair request inside an ordinary `ks_request` code is never shown as
+  something to approve.
+- It verifies the request with old-form signatures refused, and checks that its purpose is
+  `pair` and that it has not expired by the phone's own clock. Core allows a phone 60 seconds
+  of clock skew past `expires_at`; the app does not, because its claim's `ts` would then be
+  past `expires_at` and S would refuse the claim anyway. A release build refuses a relay on
+  `localhost` or `127.0.0.1`.
+- It pins the service key and the relay per origin, the first time it approves a request or
+  makes a pairing for that origin. A different key is blocked with nothing to approve. A
+  different relay under the same key is shown, old and new, and Approve stays off until the
+  person ticks that they expected it; the new relay is then remembered. A pin from before
+  relays were pinned gains the relay at the next pairing.
+- On Approve it checks all of that again, then builds the claim (`pairContent`, with 16 bytes
+  from `crypto.getRandomValues`), signs it as kind `pair` and seals it (`pairSeal`, with 44
+  fresh random bytes). The frame it sends on the relay is the envelope itself, byte for byte,
+  after the room's `ks_join` when the code carried a secret. Only a 1000 close counts as
+  delivered.
+- Before Approve the screen shows the origin, "Add this phone to your account on" it, the
+  service key's fingerprint, this phone's own key fingerprint and the time left. Once the
+  envelope is delivered it shows the code with "Type this code on your other device", beside
+  this phone's own fingerprint, which the other device shows for the key it is adding.
 
 ### The code and the fingerprint
 
