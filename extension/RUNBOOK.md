@@ -151,11 +151,12 @@ Update reviews are usually same-day.
 src/background.ts   Service worker. Holds the key in memory, handles all
                     signing logic, opens the approval window.
 
-src/inject.ts       Runs in the page's JS context. Exposes window.keystone.
-                    Never touches key material.
+src/inject.ts       Runs in the page's JS context. Exposes window.keystone
+                    (read-only, frozen). Never touches key material.
 
 src/content.ts      Bridge between the page and the service worker.
-                    Passes messages, nothing else.
+                    Passes messages, nothing else. Listed before inject.ts
+                    in the manifest: it must be listening first.
 
 src/crypto.ts       All cryptographic operations: key encryption/decryption
                     (Argon2id + AES-GCM), Ed25519 signing, Blake3 hashing.
@@ -183,6 +184,13 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
 
 - The private key never leaves `background.ts`. `inject.ts` and `content.ts`
   only see messages, never key material.
+- Signed results reach the calling page code only, not other scripts on the page.
+  The window message bus carries one message, `inject.ts`'s hello with a private
+  `MessagePort`, which `content.ts` takes and stops from reaching any other
+  listener. Every request then gets its own `MessageChannel` sent over that port,
+  and its answer comes back on it. Before the handshake, `window.keystone` calls
+  reject with "Keystone not ready". Any script on the page can still call
+  `window.keystone` itself and see that it exists.
 - At rest: key is Argon2id (64 MiB, 3 passes) + AES-256-GCM encrypted in
   `chrome.storage.local`, as a v3 blob: `0x03 || salt(16) || nonce(12) || ct(48)`,
   with the 29-byte header as the cipher's additional data.
