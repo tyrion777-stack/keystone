@@ -16,6 +16,7 @@ import {
   type Pins,
   type ToSign,
 } from './requests';
+import { newPasswordProblem } from './password-strength';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 
 // In-flight requests waiting on the approval window: requestId → resolve
@@ -133,10 +134,16 @@ async function setupGenerate(password: string) {
   const seed = generateSeed();
   const privkeyHex = bytesToHex(seed);
   const result = await storeSeed(seed, password);
-  return { ...result, privkeyHex };
+  // The new key goes back to the popup for backup only if it was actually stored.
+  return result.ok ? { ...result, privkeyHex } : result;
 }
 
+// Every new key passes through here, so this is where the password rule is enforced: the popup
+// checks it too, but anything can send a SETUP message from an extension page. Unlocking does not
+// check it, so a key stored under an older, shorter password still opens.
 async function storeSeed(seed: Uint8Array, password: string) {
+  const problem = newPasswordProblem(password);
+  if (problem) return { ok: false, error: problem };
   try {
     const encryptedSeed = await encryptSeed(seed, password);
     const pubkeyHex = getPublicKeyHex(seed);
