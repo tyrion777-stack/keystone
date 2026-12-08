@@ -131,7 +131,8 @@ a ticket of their own. Until the owner decides, neither is scheduled as decided 
 Located at `extension/` (TypeScript, Vite + crxjs MV3).
 Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
 
-- [x] Key vault — PBKDF2-SHA256 + AES-256-GCM in `chrome.storage.local`
+- [x] Key vault — Argon2id + AES-256-GCM in `chrome.storage.local` (v3 blob; older
+      PBKDF2 blobs move to it on the next unlock)
 - [x] Session unlock — seed cached in `chrome.storage.session` for 30 min
 - [x] `window.keystone.getPublicKey()` — returns pubkey hex or null if uninstalled
 - [x] `window.keystone.signIn(challenge)` — signs text the extension builds, naming the
