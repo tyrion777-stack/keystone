@@ -5,6 +5,9 @@ It covers everything from hardening the first production integration through the
 vision of a universal internet identity layer. Read PHILOSOPHY.md first for
 the foundational thinking behind these decisions.
 
+The numbered **steps** below are this plan's own order. They are not the phases of
+`TASKS.md`, which are the only phase numbers in the docs (payments are Phase 7 there).
+
 ---
 
 ## What Keystone Is
@@ -86,7 +89,7 @@ architectural decision. Full reasoning in PHILOSOPHY.md.
 
 ---
 
-## Phase 1 — Lock Down the Testing Ground
+## Step 1 — Lock Down the Testing Ground
 
 **Outcome:** Keystone is the only way into the first production app. Reliable under real
 conditions. One key signs you into every client site with no per-site setup.
@@ -177,14 +180,14 @@ Passwords exist only for initial setup via command line. Never via the web.
 
 ### Verify with the full test checklist
 
-Run every test from the test plan before declaring Phase 1 done:
+Run every test from the test plan before declaring Step 1 done:
 keygen, sign in with saved key, wrong password, raw key fallback,
 second device enrollment, enrollment token single-use, device revocation,
 container restart resilience, Fred on his own device.
 
 ---
 
-## Phase 2 — Key Management Becomes Solid
+## Step 2 — Key Management Becomes Solid
 
 **Outcome:** Devices are truly portals. Losing a device means nothing.
 Key compromise is recoverable. New device = thirty seconds, not re-enrollment.
@@ -232,6 +235,9 @@ Requires the P2P layer — already built.
 
 ### Per-app subkeys
 
+*Open owner decision D3 in `TASKS.md`: not decided. The recommendation is per-site
+connect approval now and per-site subkeys later, as a ticket of their own.*
+
 One master key. A unique derived subkey per deployment domain.
 
 ```
@@ -262,7 +268,7 @@ Store it anywhere — USB, cloud, email. Useless without the password.
 
 ---
 
-## Phase 3 — Browser Extension
+## Step 3 — Browser Extension
 
 **Outcome:** Your identity follows you everywhere. Any Keystone-enabled
 site works without setup. You are one person on the entire internet.
@@ -281,12 +287,12 @@ The identity wallet. This is the leap from "auth plugin per site" to
 - You set your password once at install. Done forever.
 - Works across all tabs, all sites, all sessions
 
-After this phase you never visit `/admin/keygen` on a new site.
+After this step you never visit `/admin/keygen` on a new site.
 You just sign in. Your identity is in your browser.
 
 ---
 
-## Phase 4 — Protocol Becomes Standalone
+## Step 4 — Protocol Becomes Standalone
 
 **Outcome:** Any developer integrates Keystone auth in an afternoon.
 Keystone can spread beyond your own sites.
@@ -312,7 +318,7 @@ Language-agnostic. Anyone implements it in any language.
 
 ---
 
-## Phase 5 — Identity Document
+## Step 5 — Identity Document
 
 **Outcome:** You arrive at a new Keystone site and it already knows
 your name and avatar. You filled it in once. It follows you everywhere.
@@ -334,11 +340,11 @@ A self-signed JSON document. Generated on your device. Published to relays.
 ```
 
 Sites fetch it when they first see your pubkey. No profile form ever again.
-This is also the foundation the citizen proof attaches to in Phase 7.
+This is also the foundation the citizen proof attaches to in Step 7.
 
 ---
 
-## Phase 6 — Proof of Work on Registration
+## Step 6 — Proof of Work on Registration
 
 **Outcome:** Creating fake identities costs real time. Mass Sybil attacks
 become economically painful without creating any financial barrier.
@@ -364,14 +370,14 @@ This is not uniqueness. It is cost. The floor rises without a gate.
 
 ---
 
-## Phase 7 — ZK Citizen Proof
+## Step 7 — ZK Citizen Proof
 
 **Outcome:** Cryptographic proof you are a real unique human. Generated
 once in your life. Attached to your key forever. Reveals nothing about you.
 
 **Timeline: three to six months.**
 
-The hardest phase. The most important for the long-term vision.
+The hardest step. The most important for the long-term vision.
 
 ### What it proves
 
@@ -424,7 +430,7 @@ Just math that says: a real person was here.
 
 ---
 
-## Phase 8 — Web of Trust
+## Step 8 — Web of Trust
 
 **Outcome:** Communities form. People vouch for each other. Trust has
 real meaning without becoming a score.
@@ -472,7 +478,7 @@ connections saying "this person is real" overrides any algorithmic flag.
 
 ---
 
-## Phase 9 — Relay Network
+## Step 9 — Relay Network
 
 **Outcome:** The network runs itself. No single point of control.
 Communities own their infrastructure.
@@ -495,13 +501,14 @@ Anyone self-hosts for free. The protocol has no opinion on this.
 
 ---
 
-## Phase 10 — Data Consent Marketplace
+## Step 10 — Data Consent Marketplace
 
 **Outcome:** Your data makes you money. Ad companies pay you directly.
+(The payments layer itself is Phase 7 in `TASKS.md`.)
 You capture the value that currently flows to platforms.
 
 **Timeline: this is a business problem as much as a technical one.
-Build after Phase 7 and 8 have established a real user base.**
+Build after Steps 7 and 8 have established a real user base.**
 
 Your attributes — interests, broad location, purchase patterns — are
 encrypted blobs attached to your public key. Nobody reads them.
@@ -538,16 +545,16 @@ Charge everyone else to reach them.
 ## The Timeline
 
 ```
-Now          Phase 1   First app locked. One key, all sites. No passwords.
-Week 4       Phase 2   Key rotation. Device transfer. Devices are portals.
-Month 2      Phase 3   Browser extension. Universal identity in the browser.
-Month 3      Phase 4   Protocol standalone. Any developer integrates.
-Month 4      Phase 5   Identity document. Name follows the key.
-Month 4      Phase 6   PoW on registration. Sybil cost established.
-Month 6-9    Phase 7   ZK citizen proof. Cryptographic proof of personhood.
-Month 9-12   Phase 8   Web of trust. Communities. Graph analysis.
-Month 12     Phase 9   Relay network. Self-sustaining infrastructure.
-Month 18+    Phase 10  Data consent marketplace. The business model.
+Now          Step 1    First app locked. One key, all sites. No passwords.
+Week 4       Step 2    Key rotation. Device transfer. Devices are portals.
+Month 2      Step 3    Browser extension. Universal identity in the browser.
+Month 3      Step 4    Protocol standalone. Any developer integrates.
+Month 4      Step 5    Identity document. Name follows the key.
+Month 4      Step 6    PoW on registration. Sybil cost established.
+Month 6-9    Step 7    ZK citizen proof. Cryptographic proof of personhood.
+Month 9-12   Step 8    Web of trust. Communities. Graph analysis.
+Month 12     Step 9    Relay network. Self-sustaining infrastructure.
+Month 18+    Step 10   Data consent marketplace. The business model.
 ```
 
 ---
