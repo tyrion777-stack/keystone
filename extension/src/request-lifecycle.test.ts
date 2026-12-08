@@ -446,6 +446,44 @@ describe('limits on how often a site may ask', () => {
     expect(fake.chrome.windows.create).toHaveBeenCalledTimes(3);
   });
 
+  it('the limits hold for every kind of request: sign-in, approval, and the blocked notice', async () => {
+    const { signMessage } = await import('./crypto');
+    const service = new Uint8Array(32).fill(0x21);
+    const serviceRequest = (seed = service) => {
+      const now = Math.floor(clock / 1000);
+      return signMessage(seed, 'request', JSON.stringify({
+        kind: 'keystone.request', v: 1, service: 'Front desk', origin: A, purpose: 'link',
+        nonce: challenge().slice(0, 32), issued_at: now - 5, expires_at: now + 110,
+      }));
+    };
+    const askApproval = (seed?: typeof service) =>
+      fake.sendFromPage({ type: 'APPROVE_REQUEST', request: serviceRequest(seed) }, PAGE);
+    spy.signed.length = 0;
+
+    // While a sign-in waits, an approval request from the same site is refused.
+    const signIn = await ask();
+    expect(await askApproval()).toEqual({ error: expect.stringMatching(/already waiting/) });
+    await approve(signIn.requestId);
+
+    // An approval takes from the same budget, and pins the site's key.
+    const approval = await askApproval();
+    expect(fake.session.get(`req_${approval['requestId']}`)).toMatchObject({ pending: { kind: 'approve' } });
+    await approve(approval['requestId'] as string);
+    expect(fake.local.has('pins')).toBe(true);
+
+    // A request signed by another key would show the blocked notice: it too takes one...
+    const blocked = await askApproval(new Uint8Array(32).fill(0x22));
+    expect(fake.session.get(`req_${blocked['requestId']}`)).toMatchObject({ pending: { kind: 'blocked' } });
+    // ...and while it is open, nothing else from the site opens a window.
+    expect((await ask()).ack).toEqual({ error: expect.stringMatching(/already waiting/) });
+    await fake.sendFromPopup({ type: 'FORGET_PIN', requestId: blocked['requestId'] });
+    // That was the third; the budget is spent for every kind.
+    expect(await askApproval()).toEqual({ error: expect.stringMatching(/too many/i) });
+    expect((await ask()).ack).toEqual({ error: expect.stringMatching(/too many/i) });
+    expect(fake.chrome.windows.create).toHaveBeenCalledTimes(3);
+    fake.local.delete('pins');
+  });
+
   it('a request that fails its checks opens no window and costs nothing', async () => {
     for (let i = 0; i < 5; i++) {
       const r = await fake.sendFromPage({ type: 'SIGN_IN_REQUEST', challenge: 'I agree to pay' }, PAGE);

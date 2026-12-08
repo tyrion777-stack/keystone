@@ -317,6 +317,9 @@ describe('the result is pushed later, when the person has decided', () => {
   it('an answer that is neither a request id nor an error is a failure, never a result', async () => {
     fake.chrome.runtime.sendMessage.mockImplementation(async () => ({ signed: SIGNED }));
     expect(await request(SIGN_IN)).toEqual([{ error: 'Signing failed' }]);
+  });
+
+  it('no answer at all from the worker is a failure too', async () => {
     fake.chrome.runtime.sendMessage.mockImplementation(async () => undefined);
     expect(await request(SIGN_IN)).toEqual([{ error: 'Signing failed' }]);
   });
