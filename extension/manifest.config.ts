@@ -39,16 +39,18 @@ export function manifestFor(mode: string): ManifestV3 {
       service_worker: 'src/background.ts',
       type: 'module',
     },
+    // Order matters: Chrome runs document_start scripts in this order, and content.ts must be
+    // listening before inject.ts posts its one-time hello (see src/inject.ts).
     content_scripts: [
       {
         matches: [...matches],
-        js: ['src/inject.ts'],
-        world: 'MAIN',
+        js: ['src/content.ts'],
         run_at: 'document_start',
       },
       {
         matches: [...matches],
-        js: ['src/content.ts'],
+        js: ['src/inject.ts'],
+        world: 'MAIN',
         run_at: 'document_start',
       },
     ],

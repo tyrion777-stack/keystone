@@ -139,6 +139,9 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
       `sign()`: the extension never signs text a page chose.
 - [x] `window.keystone.approve(request)` — answers a service's signed request for this
       page's own origin, from the key the site pinned.
+- [x] Private page channel — requests and signed results go over a per-request
+      `MessageChannel`, not the window message bus, so other scripts on the page cannot
+      read them; `window.keystone` is read-only and frozen.
 - [x] Approval popup — every request opens it; shows requesting origin + challenge,
       password prompt when locked, approve/deny. Wrong password shows inline error,
       does not close.
