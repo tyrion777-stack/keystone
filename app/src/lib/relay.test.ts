@@ -56,4 +56,21 @@ describe('sendAnswer: the hardened relay (issue #38)', () => {
 		await sendAnswer({ relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00', secret: null }, { signature: 's' }, { WebSocket: Fake });
 		expect(sockets[0].sent.map(s => JSON.parse(s))).toEqual([{ signature: 's' }]);
 	});
+
+	it('a pairing claim counts as delivered on 1000 only, secret or not', async () => {
+		for (const secret of [SECRET, null]) {
+			const { Fake } = fakeSocket(1005, secret === null ? 1 : 2);
+			await expect(sendAnswer({ relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00', secret, strict: true }, '{"v":1}', { WebSocket: Fake }), String(secret))
+				.rejects.toThrow(/closed/i);
+			const ok = fakeSocket(1000, secret === null ? 1 : 2);
+			await sendAnswer({ relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00', secret, strict: true }, '{"v":1}', { WebSocket: ok.Fake });
+		}
+	});
+
+	it('sends a string answer byte for byte, as the frame itself', async () => {
+		const { Fake, sockets } = fakeSocket(1000);
+		const envelope = '{"v":1,"e":"00","iv":"11","ct":"22"}';
+		await sendAnswer({ relay: 'wss://relay.example.com', channel: 'c0ffee00c0ffee00', secret: SECRET, strict: true }, envelope, { WebSocket: Fake });
+		expect(sockets[0].sent[1]).toBe(envelope);
+	});
 });

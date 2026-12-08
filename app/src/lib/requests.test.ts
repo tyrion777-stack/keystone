@@ -71,10 +71,10 @@ describe('parseQr', () => {
 		for (const c of ['{"kind":"keystone.approval"}', 'I agree to pay', 'AB'.repeat(32), '', 42]) {
 			expect(() => parseQr(qr({ ...ok, challenge: c })), String(c)).toThrow(Refused);
 		}
+		// ks_add_device is gone (1.1, ruling Q3): pairing is ks_pair (requests.pair.test.ts).
 		const device = { type: 'ks_add_device', challenge: 'cd'.repeat(32), origin: ORIGIN, relay: RELAY, pairingId: '3f2a9c1e-0b7d-4e55' };
-		expect(parseQr(qr(device))).toMatchObject({ type: 'ks_add_device', relaySecret: null });
-		expect(parseQr(qr({ ...device, relaySecret: SECRET }))).toMatchObject({ relaySecret: SECRET });
-		expect(() => parseQr(qr({ ...device, challenge: '{"kind":"keystone.approval"}' }))).toThrow(Refused);
+		expect(() => parseQr(qr(device))).toThrow(Refused);
+		expect(() => parseQr(qr({ ...device, relaySecret: SECRET }))).toThrow(Refused);
 	});
 
 	it('refuses odd fields and anything else', () => {
@@ -114,8 +114,7 @@ describe('prepare', () => {
 		await expect(prepare(scan(signMessage(service, 'request', '{"kind":"keystone.approval"}')), {}, NOW)).rejects.toBeInstanceOf(Refused);
 	});
 
-	it('refuses pairing for now, saying so', async () => {
-		// TODO(1.1b): pairing arrives with 1.1's core; until then there is nothing to approve.
+	it('never shows a pair request as something to approve: pairing comes only as ks_pair', async () => {
 		await expect(prepare(scan(request({ purpose: 'pair' })), {}, NOW)).rejects.toThrow(/pair/i);
 	});
 
@@ -149,7 +148,7 @@ describe('contentToSign and pinning', () => {
 		const approval = signMessage(person, 'approval', toSign.content);
 		expect(await verifyApproval(approval, issued, NOW, 'reject')).toMatchObject({ person: keyOf(person), purpose: 'link', form: 'domain' });
 		const pins = pinAfterApproval(p, {}, NOW);
-		expect(pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW } });
+		expect(pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW, relay: RELAY } });
 		expect(pinAfterApproval(p, pins!, NOW)).toBeNull();
 	});
 
@@ -175,7 +174,7 @@ describe('signApproved, the one place that signs', () => {
 		const message = a.message as { type: string; approval: Parameters<typeof verifyApproval>[0] };
 		expect(message.type).toBe('ks_approval');
 		expect(await verifyApproval(message.approval, issued, NOW, 'reject')).toMatchObject({ person: keyOf(person) });
-		expect(a.pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW } });
+		expect(a.pins).toEqual({ [ORIGIN]: { serviceKey: keyOf(service), service: 'Front desk', since: NOW, relay: RELAY } });
 		expect(a.signature).toBeNull();
 	});
 

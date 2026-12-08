@@ -6,9 +6,16 @@
 //   - the key that signs for an origin is the one pinned the first time the person approved a
 //     request from it. A different key later is blocked, with nothing to approve.
 //
-// Older codes (ks_sign, ks_add_device) carry a bare challenge and an origin nobody signed. They
-// still work, but only for a sign-in challenge (lowercase hex), so they can never get an
-// approval or any other structured message signed, and the screen says the origin is unproven.
+// The older ks_sign code carries a bare challenge and an origin nobody signed. It still works,
+// but only for a sign-in challenge (lowercase hex), so it can never get an approval or any other
+// structured message signed, and the screen says the origin is unproven. The older ks_add_device
+// code, in which a photo of the QR code was enough to add a key, is refused (docs/PAIRING.md).
+//
+// Pairing this phone to an account (docs/PAIRING.md, step 3) comes as a `ks_pair` code: a pair
+// request the service signed, and the existing device's one-time key `epk`. The phone checks the
+// request with old-form signatures refused, and its service key and relay against the pins; then
+// it signs a claim as kind 'pair', seals it to `epk` and sends it on the signed relay and channel.
+// It shows the 6-digit code made from the claim; the person types it on the other device.
 //
 // An approval is signed as kind 'approval', so it cannot be passed off as any other kind of
 // message. The older codes are still signed in the old form, with no kind, because the
@@ -26,6 +33,10 @@ import { signBareChallengeLegacy, signMessage, getPublicKeyHex } from './crypto'
 import type { RelayTarget } from './relay';
 import {
 	KeystoneCoreError,
+	keyFingerprint,
+	pairCode,
+	pairContent,
+	pairSeal,
 	verifyRequest,
 	type Purpose,
 	type SignedMessage
@@ -38,6 +49,12 @@ export interface Pin {
 	serviceKey: string;
 	service: string;
 	since: number;
+	/**
+	 * The relay remembered for the origin: from the first request approved or pairing made, and
+	 * changed only when the person accepts a new one for a pairing. Absent in pins made before
+	 * relays were remembered; the next pairing fills it in.
+	 */
+	relay?: string;
 }
 
 export type Pins = Record<string, Pin>;
@@ -49,7 +66,7 @@ export type Pins = Record<string, Pin>;
 export type Scan =
 	| { type: 'ks_request'; request: SignedMessage; relaySecret: string }
 	| { type: 'ks_sign'; challenge: string; origin: string; relay: string | null; requestId: string | null; relaySecret: string | null }
-	| { type: 'ks_add_device'; challenge: string; origin: string; relay: string; pairingId: string; relaySecret: string | null };
+	| { type: 'ks_pair'; request: SignedMessage; epk: string; relaySecret: string | null };
 
 export type Pending =
 	| {
@@ -71,8 +88,29 @@ export type Pending =
 			relaySecret: string;
 	  }
 	| { kind: 'blocked'; origin: string; service: string; serviceKey: string; pinned: Pin }
-	| { kind: 'legacy-sign'; claimedOrigin: string; challenge: string; relay: string | null; requestId: string | null; relaySecret: string | null }
-	| { kind: 'add-device'; claimedOrigin: string; challenge: string; relay: string; pairingId: string; relaySecret: string | null };
+	| {
+			kind: 'pair';
+			origin: string;
+			service: string;
+			serviceKey: string;
+			/** When this origin's key was first remembered; null the first time. */
+			pinnedSince: number | null;
+			/** The relay remembered for this origin, if any. */
+			pinnedRelay: string | null;
+			/** A relay is remembered and this request names another: the person must accept it. */
+			relayChanged: boolean;
+			/** Unix seconds after which the request is no longer valid. */
+			expiresAt: number;
+			signed: SignedMessage;
+			/** From inside the signed request. */
+			relay: string;
+			/** From inside the signed request: also the channel on the relay. */
+			pairingId: string;
+			/** The existing device's one-time X25519 key, from the code. */
+			epk: string;
+			relaySecret: string | null;
+	  }
+	| { kind: 'legacy-sign'; claimedOrigin: string; challenge: string; relay: string | null; requestId: string | null; relaySecret: string | null };
 
 export class Refused extends Error {}
 
@@ -93,6 +131,10 @@ const SIGN_IN_CHALLENGE = /^(?:[0-9a-f]{2}){16,64}$/;
 const CHANNEL = /^[A-Za-z0-9_-]{8,128}$/;
 const MAX_CLAIMED_ORIGIN = 256;
 const RELAY_SECRET = /^[0-9a-f]{64}$/;
+const EPK = /^[0-9a-f]{64}$/;
+const PAIR_FIELDS: readonly string[] = ['type', 'v', 'request', 'epk', 'room', 'relaySecret'];
+const NO_ADD_DEVICE = 'This older kind of code to add a device is no longer accepted: it was not safe. Nothing was signed.';
+const PAIR_IN_REQUEST = 'This pairing request came without its pairing code; nothing was signed';
 const MAX_RETURN = 2048;
 const PURPOSES: readonly string[] = ['link', 'check-in', 'sign'];
 
@@ -159,6 +201,22 @@ function relaySecret(value: unknown, required: boolean): string | null {
 	return value;
 }
 
+/**
+ * The phone's room secret on a pairing code: `relaySecret`, or `room` as the relay calls it.
+ * Optional; both given must agree.
+ */
+function pairSecret(v: Record<string, unknown>): string | null {
+	const a = relaySecret(v.relaySecret, false);
+	const b = relaySecret(v.room, false);
+	if (a !== null && b !== null && a !== b) throw new Refused('Bad relay secret');
+	return a ?? b;
+}
+
+function epk(value: unknown): string {
+	if (typeof value !== 'string' || !EPK.test(value)) throw new Refused('Bad pairing code');
+	return value;
+}
+
 function decodeRequest(b64url: string): unknown {
 	try {
 		const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -183,7 +241,8 @@ export function parseQr(text: string): Scan {
 
 /**
  * What a link's parameters say. A service request travels as `request`, base64url of the signed
- * request's JSON, with `relaySecret`; any `relay` or `channel` beside it is ignored. With
+ * request's JSON, with `relaySecret`; any `relay` or `channel` beside it is ignored. With `epk`
+ * beside it, it is a pairing code (ks_pair), whose relay secret is optional. With
  * `signedOnly` (the https App Link) nothing else is taken; otherwise (keystone://sign during
  * release N) the older challenge form is read too. Returns null when there is neither.
  */
@@ -191,6 +250,10 @@ export function parseLinkParams(params: URLSearchParams, signedOnly: boolean): S
 	const request = params.get('request');
 	if (request !== null) {
 		if (request.length > 16384) throw new Refused('Not a Keystone request');
+		if (params.has('epk')) {
+			return parseFields({ type: 'ks_pair', v: 1, request: decodeRequest(request), epk: params.get('epk'),
+				relaySecret: params.get('relaySecret') ?? undefined, room: params.get('room') ?? undefined });
+		}
 		return parseFields({ type: 'ks_request', request: decodeRequest(request), relaySecret: params.get('relaySecret') });
 	}
 	if (signedOnly || params.get('challenge') === null) return null;
@@ -224,67 +287,88 @@ function parseFields(v: Record<string, unknown>): Scan {
 				relaySecret: relaySecret(v.relaySecret, false)
 			};
 		}
+		case 'ks_pair':
+			// Exactly these fields: where the claim goes is read from inside the signature.
+			if (v.v !== 1 || Object.keys(v).some(k => !PAIR_FIELDS.includes(k))) throw new Refused('Bad pairing code');
+			return { type: 'ks_pair', request: signedMessage(v.request), epk: epk(v.epk), relaySecret: pairSecret(v) };
 		case 'ks_add_device':
-			return {
-				type: 'ks_add_device',
-				challenge: challenge(v.challenge),
-				origin: claimedOrigin(v.origin),
-				relay: relayOrRefuse(v.relay),
-				pairingId: channel(v.pairingId, 'pairing id'),
-				relaySecret: relaySecret(v.relaySecret, false)
-			};
+			throw new Refused(NO_ADD_DEVICE);
 		default:
 			throw new Refused('Not a Keystone request');
 	}
 }
 
-/**
- * The purpose a request claims, read without trusting it, only to say why it was refused.
- * Never used to decide anything.
- */
-function claimedPurpose(signed: SignedMessage): unknown {
+/** Unix seconds now, unless a test gives the time. */
+function nowOr(now: number | undefined): number {
+	return now ?? Math.floor(Date.now() / 1000);
+}
+
+async function verified(request: SignedMessage, now: number | undefined, legacy: 'accept' | 'reject') {
 	try {
-		return (JSON.parse(signed.content) as Record<string, unknown>)?.purpose;
-	} catch {
-		return undefined;
+		return await verifyRequest(request, now, legacy);
+	} catch (e) {
+		if (e instanceof KeystoneCoreError) throw new Refused(`Request not valid: ${e.message}`);
+		throw e;
 	}
 }
 
-// TODO(1.1b): pairing (purpose 'pair', signed as kind 'pair') arrives with 1.1's core. Until
-// then it is refused, before and after core's check.
-const NO_PAIRING = 'Pairing a device is not supported by this version of Keystone yet; nothing was signed';
+function refuseLocalRelay(relay: string, policy: Policy) {
+	if (!policy.localRelay && LOCAL_RELAY.test(relay)) {
+		throw new Refused('This request’s relay is on this device; only development builds use one');
+	}
+}
+
+/** A pairing code: the request checked with old-form signatures refused, then the pins. */
+async function preparePair(scan: Extract<Scan, { type: 'ks_pair' }>, pins: Pins, now: number | undefined, policy: Policy): Promise<Pending> {
+	const v = await verified(scan.request, now, 'reject');
+	const r = v.request;
+	if (r.purpose !== 'pair') throw new Refused('This code asks for something other than pairing; nothing was signed');
+	if (typeof r.relay !== 'string' || typeof r.pairing_id !== 'string' || r.channel !== r.pairing_id) {
+		throw new Refused('This pairing request does not say where to send the answer');
+	}
+	if (nowOr(now) > r.expires_at) throw new Refused('This pairing request has expired');
+	refuseLocalRelay(r.relay, policy);
+	const pinned = pins[r.origin];
+	if (pinned && pinned.serviceKey !== v.serviceKey) {
+		return { kind: 'blocked', origin: r.origin, service: r.service, serviceKey: v.serviceKey, pinned };
+	}
+	const pinnedRelay = typeof pinned?.relay === 'string' ? pinned.relay : null;
+	return {
+		kind: 'pair',
+		origin: r.origin,
+		service: r.service,
+		serviceKey: v.serviceKey,
+		pinnedSince: pinned ? pinned.since : null,
+		pinnedRelay,
+		relayChanged: pinnedRelay !== null && pinnedRelay !== r.relay,
+		expiresAt: r.expires_at,
+		signed: scan.request,
+		relay: r.relay,
+		pairingId: r.pairing_id,
+		epk: scan.epk,
+		relaySecret: scan.relaySecret
+	};
+}
 
 /** Check a scan and decide what to show. Service requests go through keystone-core. */
 export async function prepare(scan: Scan, pins: Pins, now?: number, policy: Policy = BUILD_POLICY): Promise<Pending> {
 	if (scan.type === 'ks_sign') {
 		return { kind: 'legacy-sign', claimedOrigin: scan.origin, challenge: scan.challenge, relay: scan.relay, requestId: scan.requestId, relaySecret: scan.relaySecret };
 	}
-	if (scan.type === 'ks_add_device') {
-		return { kind: 'add-device', claimedOrigin: scan.origin, challenge: scan.challenge, relay: scan.relay, pairingId: scan.pairingId, relaySecret: scan.relaySecret };
-	}
+	if (scan.type === 'ks_pair') return preparePair(scan, pins, now, policy);
 
-	let verified;
-	try {
-		verified = await verifyRequest(scan.request, now);
-	} catch (e) {
-		if (e instanceof KeystoneCoreError) {
-			if (claimedPurpose(scan.request) === 'pair') throw new Refused(NO_PAIRING);
-			throw new Refused(`Request not valid: ${e.message}`);
-		}
-		throw e;
-	}
-	const r = verified.request;
-	if (r.purpose === 'pair') throw new Refused(NO_PAIRING);
+	const v = await verified(scan.request, now, 'accept');
+	const r = v.request;
+	// A pair request is never something to approve: it comes only in a ks_pair code.
+	if (r.purpose === 'pair') throw new Refused(PAIR_IN_REQUEST);
 	if (!PURPOSES.includes(r.purpose)) throw new Refused('Keystone does not know what this request is for');
 	if (typeof r.relay !== 'string' || typeof r.channel !== 'string') {
 		throw new Refused('This request does not say where to send the answer');
 	}
-	if (!policy.localRelay && LOCAL_RELAY.test(r.relay)) {
-		throw new Refused('This request’s relay is on this device; only development builds use one');
-	}
+	refuseLocalRelay(r.relay, policy);
 	const pinned = pins[r.origin];
-	if (pinned && pinned.serviceKey !== verified.serviceKey) {
-		return { kind: 'blocked', origin: r.origin, service: r.service, serviceKey: verified.serviceKey, pinned };
+	if (pinned && pinned.serviceKey !== v.serviceKey) {
+		return { kind: 'blocked', origin: r.origin, service: r.service, serviceKey: v.serviceKey, pinned };
 	}
 	return {
 		kind: 'approve',
@@ -292,7 +376,7 @@ export async function prepare(scan: Scan, pins: Pins, now?: number, policy: Poli
 		service: r.service,
 		purpose: r.purpose,
 		payload: r.payload ?? null,
-		serviceKey: verified.serviceKey,
+		serviceKey: v.serviceKey,
 		pinnedSince: pinned ? pinned.since : null,
 		expiresAt: r.expires_at,
 		signed: scan.request,
@@ -314,7 +398,8 @@ export type ToSign = { kind: 'approval'; content: string } | { kind: null; conte
  * while the screen was open.
  */
 export async function contentToSign(p: Pending, pins: Pins, now?: number, policy: Policy = BUILD_POLICY): Promise<ToSign> {
-	if (p.kind === 'legacy-sign' || p.kind === 'add-device') {
+	if (p.kind === 'pair') throw new Refused(PAIR_IN_REQUEST);
+	if (p.kind === 'legacy-sign') {
 		if (!isSignInChallenge(p.challenge)) throw new Refused('Keystone signs sign-in challenges only');
 		return { kind: null, content: p.challenge };
 	}
@@ -324,25 +409,76 @@ export async function contentToSign(p: Pending, pins: Pins, now?: number, policy
 		throw new Refused('This service’s key changed; nothing was signed');
 	}
 	const content = (await verifyRequest(p.signed, now)).approvalContent;
-	if (content === null) throw new Refused(NO_PAIRING);
+	if (content === null) throw new Refused(PAIR_IN_REQUEST);
 	return { kind: 'approval', content };
 }
 
 /** Remember an origin's key the first time the person approves one of its requests. */
 export function pinAfterApproval(p: Pending, pins: Pins, now: number): Pins | null {
 	if (p.kind !== 'approve' || pins[p.origin]) return null;
-	return { ...pins, [p.origin]: { serviceKey: p.serviceKey, service: p.service, since: now } };
+	return { ...pins, [p.origin]: { serviceKey: p.serviceKey, service: p.service, since: now, relay: p.relay } };
+}
+
+/**
+ * After a pairing: pin the key and relay the first time, fill in a relay an older pin lacks, or
+ * remember the new relay the person accepted. Null when nothing changes.
+ */
+function pinAfterPair(p: Extract<Pending, { kind: 'pair' }>, pins: Pins, now: number): Pins | null {
+	const pinned = pins[p.origin];
+	if (!pinned) return { ...pins, [p.origin]: { serviceKey: p.serviceKey, service: p.service, since: now, relay: p.relay } };
+	if (pinned.relay === p.relay) return null;
+	return { ...pins, [p.origin]: { ...pinned, relay: p.relay } };
+}
+
+/** For a pairing: the person's OK for a changed relay, and (for tests) where randomness comes from. */
+export interface PairOptions {
+	/** The relay the person explicitly accepted in place of the pinned one. */
+	acceptRelay?: string;
+	/** `n` random bytes. Defaults to crypto.getRandomValues; tests give the vectors' bytes. */
+	random?: (n: number) => Uint8Array;
+}
+
+function draw(opts: PairOptions, n: number): Uint8Array {
+	const bytes = opts.random ? opts.random(n) : crypto.getRandomValues(new Uint8Array(n));
+	if (!(bytes instanceof Uint8Array) || bytes.length !== n) throw new Refused('Nothing was signed: no randomness');
+	return bytes;
+}
+
+/**
+ * The claim to sign, as kind 'pair', once the person approves a pairing: checked again here
+ * (expired, pinned to another key, or a relay changed without the person's OK signs nothing),
+ * then built by keystone-core with a fresh 16-byte nonce. `pubkey` is this phone's key, wire form.
+ */
+export async function pairToSend(p: Pending, pubkey: string, pins: Pins, now?: number, policy: Policy = BUILD_POLICY, opts: PairOptions = {}): Promise<string> {
+	if (p.kind !== 'pair') throw new Refused('Nothing was signed');
+	const again = await prepare({ type: 'ks_pair', request: p.signed, epk: p.epk, relaySecret: p.relaySecret }, pins, now, policy);
+	if (again.kind !== 'pair' || again.origin !== p.origin || again.serviceKey !== p.serviceKey || again.relay !== p.relay || again.pairingId !== p.pairingId) {
+		throw new Refused('This service’s key changed; nothing was signed');
+	}
+	if (again.relayChanged && opts.acceptRelay !== again.relay) {
+		throw new Refused('This service now uses another relay; accept it first. Nothing was signed.');
+	}
+	const t = nowOr(now);
+	try {
+		return await pairContent(p.signed, pubkey, draw(opts, 16), t);
+	} catch (e) {
+		if (e instanceof KeystoneCoreError) throw new Refused(`Request not valid: ${e.message}`);
+		throw e;
+	}
 }
 
 /** What signApproved() produced: the message to send, where to, and pins to save. */
 export interface Answer {
 	/** Where the answer goes; null for an older code with no relay (copied by hand). */
 	target: RelayTarget | null;
-	message: object;
+	/** An object is sent as its JSON; a string (a pairing's sealed envelope) as it is. */
+	message: object | string;
 	/** Older codes only: the bare signature, to show for copying when there is no relay. */
 	signature: string | null;
 	/** The pins to save, when this approval pinned a new origin; otherwise null. */
 	pins: Pins | null;
+	/** A pairing only: the code to show, and this phone's own key fingerprint. */
+	pair: { code: string; fingerprint: string } | null;
 }
 
 /**
@@ -350,7 +486,27 @@ export interface Answer {
  * is checked again here (contentToSign), so a stale or edited Pending signs nothing. An
  * approval goes only to the relay and channel inside the signed request.
  */
-export async function signApproved(p: Pending, seed: Uint8Array, pins: Pins, now?: number, policy: Policy = BUILD_POLICY): Promise<Answer> {
+export async function signApproved(p: Pending, seed: Uint8Array, pins: Pins, now?: number, policy: Policy = BUILD_POLICY, opts: PairOptions = {}): Promise<Answer> {
+	if (p.kind === 'pair') {
+		// A pairing: the claim, signed as kind 'pair', sealed to the existing device's one-time
+		// key with 44 fresh random bytes. Only the sealed envelope leaves the phone.
+		const pubkey = getPublicKeyHex(seed);
+		const content = await pairToSend(p, pubkey, pins, now, policy, opts);
+		const claim = signMessage(seed, 'pair', content);
+		try {
+			const envelope = await pairSeal(claim, p.epk, p.pairingId, draw(opts, 44));
+			return {
+				target: { relay: p.relay, channel: p.pairingId, secret: p.relaySecret, strict: true },
+				message: envelope,
+				signature: null,
+				pins: pinAfterPair(p, pins, nowOr(now)),
+				pair: { code: await pairCode(claim.content_hash), fingerprint: await keyFingerprint(pubkey) }
+			};
+		} catch (e) {
+			if (e instanceof KeystoneCoreError) throw new Refused(`Could not seal the claim: ${e.message}`);
+			throw e;
+		}
+	}
 	const toSign = await contentToSign(p, pins, now, policy);
 	if (p.kind === 'approve') {
 		if (toSign.kind !== 'approval') throw new Refused('Nothing was signed');
@@ -359,18 +515,20 @@ export async function signApproved(p: Pending, seed: Uint8Array, pins: Pins, now
 			target: { relay: p.relay, channel: p.channel, secret: p.relaySecret },
 			message: { type: 'ks_approval', approval },
 			signature: null,
-			pins: pinAfterApproval(p, pins, now ?? Math.floor(Date.now() / 1000))
+			pins: pinAfterApproval(p, pins, nowOr(now)),
+			pair: null
 		};
 	}
 	if (p.kind === 'blocked' || toSign.kind !== null) throw new Refused('Nothing was signed');
 	// An older code: its bare challenge, in the old form the issuing service verifies.
 	const signature = signBareChallengeLegacy(seed, toSign.content);
-	const id = p.kind === 'add-device' ? p.pairingId : p.requestId;
+	if (p.kind !== 'legacy-sign') throw new Refused('Nothing was signed');
 	return {
-		target: p.relay && id ? { relay: p.relay, channel: id, secret: p.relaySecret } : null,
+		target: p.relay && p.requestId ? { relay: p.relay, channel: p.requestId, secret: p.relaySecret } : null,
 		message: { signature, pubkey: getPublicKeyHex(seed) },
 		signature,
-		pins: null
+		pins: null,
+		pair: null
 	};
 }
 
@@ -410,7 +568,7 @@ export function safeReturnLegacy(raw: unknown, claimedOrigin: string): string | 
 
 /** The return address for what is on screen, or null. */
 export function returnFor(p: Pending, raw: unknown): string | null {
-	if (p.kind === 'approve') return safeReturn(raw, p.origin);
-	if (p.kind === 'legacy-sign' || p.kind === 'add-device') return safeReturnLegacy(raw, p.claimedOrigin);
+	if (p.kind === 'approve' || p.kind === 'pair') return safeReturn(raw, p.origin);
+	if (p.kind === 'legacy-sign') return safeReturnLegacy(raw, p.claimedOrigin);
 	return null;
 }
