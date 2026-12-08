@@ -158,6 +158,11 @@ src/content.ts      Bridge between the page and the service worker.
                     Passes messages, nothing else. Listed before inject.ts
                     in the manifest: it must be listening first.
 
+src/pending-store.ts  The requests waiting for the person, kept in
+                    chrome.storage.session so they outlive a stopped worker.
+
+src/rate-limit.ts   How often a site may ask (see Security notes).
+
 src/crypto.ts       All cryptographic operations: key encryption/decryption
                     (Argon2id + AES-GCM), Ed25519 signing, Blake3 hashing.
 
@@ -205,6 +210,18 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
   which site is asking (the origin Chrome reports, not one the page supplies).
   Unlocked, approving is one click; locked, it takes the password. The user can
   deny any request.
+- A request outlives the worker. Chrome stops an idle worker after about 30 s,
+  so the worker answers the page at once with a request id, keeps the request in
+  `chrome.storage.session` (`req_<id>`, for 120 s), and pushes the result to the
+  document that asked when the person decides. Closing the window is Deny. A
+  request that is missing or older than 120 s is never signed; a worker that
+  starts removes those and closes their windows. If `chrome.storage.session`
+  cannot be used, requests are refused. A signed result is never stored.
+- A site cannot flood the person with windows (`src/rate-limit.ts`). Requests
+  are refused, not queued: one open approval window per site (a second request
+  is refused and the open window is not raised again), three windows in all,
+  and per site three requests, one more every 20 s, and none for 20 s after a
+  Deny.
 - The extension never signs text a page chose. A page gets two things signed,
   both built by the extension (`src/requests.ts`), checked by keystone-core
   itself compiled to WebAssembly (`../wasm/`):
@@ -223,7 +240,9 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
 - `manifest.config.ts` is the one manifest (`vite.config.ts` builds it). Its CSP
   allows `wasm-unsafe-eval`, which WebAssembly needs, and nothing else.
 - Tests: `npm test` (unit, against `test-vectors/`, through the WebAssembly
-  build), and `e2e/signing.js`, which loads the built extension in Chrome and
-  checks every result with keystone-core (run it on `npm run build:dev`; its test page
-  is on localhost). Building needs Rust: `npm run build`, `npm run build:dev` and
+  build), `npm run test:e2e` (Playwright, `e2e/*.pw.ts`: the approval window's
+  gate, and requests across a stopped worker and the limits), and
+  `e2e/signing.js`, which loads the built extension in Chrome and
+  checks every result with keystone-core (run both on `npm run build:dev`; their test
+  pages are on localhost). Building needs Rust: `npm run build`, `npm run build:dev` and
   `npm run dev` first build `../wasm` (`npm run wasm`).

@@ -2,11 +2,28 @@
 // Storage areas are plain Maps; messages go to whatever listener the code under test registers.
 import { vi } from 'vitest';
 
+interface Sender {
+  id: string;
+  url: string;
+  origin?: string;
+  tab?: { id: number };
+  frameId?: number;
+  documentId?: string;
+}
+
 type Listener = (
   msg: Record<string, unknown>,
-  sender: { id: string; url: string },
+  sender: Sender,
   sendResponse: (r: unknown) => void,
 ) => boolean | undefined;
+
+/** Where a web page's message comes from, as Chrome reports it to the worker. */
+export interface PageSender {
+  origin: string;
+  tabId?: number;
+  frameId?: number;
+  documentId?: string;
+}
 
 const EXT_ID = 'test-extension-id';
 
@@ -31,6 +48,8 @@ export function installFakeChrome() {
   const local = new Map<string, unknown>();
   const session = new Map<string, unknown>();
   let listener: Listener | null = null;
+  const windowListeners: ((windowId: number) => void)[] = [];
+  let nextWindowId = 100;
   const chrome = {
     runtime: {
       id: EXT_ID,
@@ -39,7 +58,17 @@ export function installFakeChrome() {
       sendMessage: vi.fn(async (_msg: Record<string, unknown>): Promise<unknown> => undefined),
     },
     storage: { local: area(local), session: area(session) },
-    windows: { create: vi.fn(async () => ({})) },
+    windows: {
+      create: vi.fn(async (_options?: unknown): Promise<{ id?: number }> => ({ id: nextWindowId++ })),
+      remove: vi.fn(async (_windowId: number): Promise<void> => undefined),
+      update: vi.fn(async (_windowId: number, _info: unknown): Promise<void> => undefined),
+      onRemoved: { addListener: (f: (windowId: number) => void) => { windowListeners.push(f); } },
+    },
+    tabs: {
+      sendMessage: vi.fn(
+        async (_tabId: number, _msg: unknown, _options?: unknown): Promise<unknown> => undefined,
+      ),
+    },
   };
   (globalThis as unknown as { chrome: unknown }).chrome = chrome;
 
@@ -54,5 +83,38 @@ export function installFakeChrome() {
     });
   }
 
-  return { chrome, local, session, sendFromPopup };
+  function deliver(msg: Record<string, unknown>, sender: Sender): Promise<Record<string, unknown>> {
+    return new Promise(resolve => {
+      if (!listener) throw new Error('no onMessage listener registered');
+      const async = listener(msg, sender, r => resolve(r as Record<string, unknown>));
+      if (!async) resolve(undefined as unknown as Record<string, unknown>);
+    });
+  }
+
+  // Delivers a message to the worker's listener as content.ts would, from a web page.
+  function sendFromPage(msg: Record<string, unknown>, from: PageSender): Promise<Record<string, unknown>> {
+    return deliver(msg, {
+      id: EXT_ID,
+      url: `${from.origin}/`,
+      origin: from.origin,
+      tab: from.tabId === undefined ? undefined : { id: from.tabId },
+      frameId: from.frameId,
+      documentId: from.documentId,
+    });
+  }
+
+  // The person (or the browser) closed a window. A restarted worker registers again, and only
+  // its latest listener is alive, as only the latest worker is.
+  function closeWindow(windowId: number) {
+    windowListeners.at(-1)?.(windowId);
+  }
+
+  // Delivers a message to the registered listener as the worker's chrome.tabs.sendMessage would
+  // (for content.ts, which listens for pushed results).
+  function sendFromWorker(msg: Record<string, unknown>, senderId: string = EXT_ID): void {
+    if (!listener) throw new Error('no onMessage listener registered');
+    listener(msg, { id: senderId, url: `chrome-extension://${senderId}/service-worker-loader.js` }, () => {});
+  }
+
+  return { chrome, local, session, sendFromPopup, sendFromPage, sendFromWorker, closeWindow };
 }

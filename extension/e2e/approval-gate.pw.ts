@@ -71,6 +71,10 @@ type Outcome = { done: false } | { done: true; value?: SignedMessage; error?: st
 async function askSignIn(): Promise<{ w: Page; shownAt: number; challenge: string; outcome: () => Promise<Outcome> }> {
   const challenge = [...crypto.getRandomValues(new Uint8Array(32))]
     .map(b => b.toString(16).padStart(2, '0')).join('');
+  // These tests ask more often than a site may (src/rate-limit.ts; three requests, and none
+  // after a Deny, for 20 s). The limits are not what is tested here, so start each request
+  // with a full budget. e2e/request-lifecycle.pw.ts tests the limits.
+  await popup.evaluate(() => chrome.storage.session.remove('rate_limit'));
   const opened = context.waitForEvent('page', p => p.url().includes('approval.html'));
   await site.evaluate(c => {
     const w = window as any;

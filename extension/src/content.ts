@@ -6,6 +6,12 @@
 // in the manifest so it is listening before that hello is posted. It takes the first hello,
 // stops it reaching any other listener, and from then on reads requests from that port only.
 // Each request brings its own reply port, and the answer goes back on that port alone.
+//
+// A sign request is answered in two steps, because the person may take longer to decide than
+// Chrome keeps an idle worker alive. The worker answers at once with a request id, or a
+// refusal. The result comes later as a message the worker pushes to this document; until
+// then the request's reply port stays open here. The page stops waiting after 120 s, and so
+// does this script.
 
 (function () {
   // What a page may ask for, and the worker message each becomes. Nothing else is passed on.
@@ -14,23 +20,75 @@
     SIGN_IN: m => ({ type: 'SIGN_IN_REQUEST', challenge: m['challenge'] }),
     APPROVE: m => ({ type: 'APPROVE_REQUEST', request: m['request'] }),
   };
+  // The requests that end in a signature: answered by a later push, not by the worker's reply.
+  const SIGNING = new Set(['SIGN_IN', 'APPROVE']);
+  const WAIT_MS = 120_000;
+
+  // Sign requests waiting for the person: the worker's request id → where the result goes.
+  const waiting = new Map<string, { reply: MessagePort; timer: ReturnType<typeof setTimeout> }>();
+
+  // A result for the page is a signed message or an error, and nothing else.
+  function resultFor(value: unknown): Record<string, unknown> {
+    const v = value as Record<string, unknown> | null;
+    if (v && typeof v === 'object') {
+      if (typeof v['error'] === 'string' && v['error']) return { error: v['error'] };
+      if (v['signed'] && typeof v['signed'] === 'object') return { signed: v['signed'] };
+    }
+    return { error: 'Signing failed' };
+  }
+
+  // Answers a waiting request, once.
+  function settle(requestId: string, result: Record<string, unknown>) {
+    const w = waiting.get(requestId);
+    if (!w) return;
+    waiting.delete(requestId);
+    clearTimeout(w.timer);
+    w.reply.postMessage(result);
+    w.reply.close();
+  }
+
+  // The worker's push. Only this extension can message this script; the check says so anyway.
+  chrome.runtime.onMessage.addListener((msg: unknown, sender: chrome.runtime.MessageSender) => {
+    if (sender.id !== chrome.runtime.id) return;
+    const m = msg as Record<string, unknown> | null;
+    if (!m || typeof m !== 'object' || m['type'] !== 'KEYSTONE_RESULT') return;
+    if (typeof m['requestId'] !== 'string') return;
+    settle(m['requestId'], resultFor(m['result']));
+  });
 
   async function onRequest(event: MessageEvent) {
     const reply = event.ports?.[0];
     if (!reply) return;
     const msg = event.data as Record<string, unknown> | null;
     const type = msg && typeof msg === 'object' ? msg['type'] : undefined;
+    let keepOpen = false;
     try {
       if (typeof type !== 'string' || !Object.hasOwn(REQUESTS, type)) {
         reply.postMessage({ error: 'Unknown request' });
         return;
       }
-      const r = await chrome.runtime.sendMessage(REQUESTS[type](msg as Record<string, unknown>));
-      reply.postMessage({ ...(r as object) });
+      const r = (await chrome.runtime.sendMessage(REQUESTS[type](msg as Record<string, unknown>))) as
+        | Record<string, unknown>
+        | undefined;
+      if (!SIGNING.has(type)) {
+        reply.postMessage({ ...r });
+        return;
+      }
+      const requestId = r && typeof r === 'object' ? r['requestId'] : undefined;
+      if (typeof requestId !== 'string' || waiting.has(requestId)) {
+        // A refusal, or something that is not an answer at all. Never a result: results
+        // only come by push.
+        const refused = resultFor(r);
+        reply.postMessage('error' in refused ? refused : { error: 'Signing failed' });
+        return;
+      }
+      keepOpen = true;
+      const timer = setTimeout(() => settle(requestId, { error: 'Keystone: request timed out' }), WAIT_MS);
+      waiting.set(requestId, { reply, timer });
     } catch (e) {
       reply.postMessage({ error: (e as Error).message });
     } finally {
-      reply.close();
+      if (!keepOpen) reply.close();
     }
   }
 

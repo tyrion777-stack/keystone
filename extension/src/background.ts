@@ -18,15 +18,52 @@ import {
   type Pins,
   type ToSign,
 } from './requests';
+import {
+  REQUEST_TTL_MS,
+  getRequest,
+  openRequests,
+  putRequest,
+  requestForWindow,
+  setRequestWindow,
+  sweepExpired,
+  takeRequest,
+  StoreUnavailable,
+  type Asker,
+  type RequestRecord,
+} from './pending-store';
+import { admitRequest, requestDenied } from './rate-limit';
 import { newPasswordProblem } from './password-strength';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 
-// In-flight requests waiting on the approval window: requestId → resolve
-const pending = new Map<string, (result: SignResult) => void>();
+// The life of a page's request. Chrome stops this worker when it has been idle for about
+// 30 s, and the approval window can stay open longer, so nothing about a waiting request is
+// kept in memory here:
+//   1. The page asks. After the checks and the limits (rate-limit.ts), the request is stored
+//      in chrome.storage.session (pending-store.ts), the approval window opens, and the page
+//      is answered at once with {requestId}. That answer carries no result.
+//   2. The person decides in the window. Whichever worker is running then takes the request
+//      out of the store (so it is decided once), signs if that is the decision, and pushes
+//      the result to the document that asked, by tab, frame and document id. A page that
+//      navigated away is another document and gets nothing.
+// Closing the window is Deny. A request that is missing or older than 120 s is no request:
+// nothing is signed for it. If storage.session cannot be used, requests are refused. A signed
+// result is pushed or dropped, never stored.
 
 interface SignResult {
   signed?: SignedMessage;
   error?: string;
+}
+
+const DENIED = 'User denied the request';
+const TIMED_OUT = 'Keystone: request timed out';
+
+// Steps that read the store and then change it run one at a time, so two requests arriving
+// together cannot both pass the limits, and two decisions cannot both take one request.
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(step: () => Promise<T>): Promise<T> {
+  const result = queue.then(step);
+  queue = result.catch(() => undefined);
+  return result;
 }
 
 // A web page reaches the worker only through content.ts, and only with these messages.
@@ -46,6 +83,16 @@ function senderOrigin(sender: chrome.runtime.MessageSender): string | null {
   } catch {
     return null;
   }
+}
+
+// The document that sent the message, as the browser reports it: where the answer will go.
+function asker(sender: chrome.runtime.MessageSender): Asker | null {
+  const tabId = sender.tab?.id;
+  const { frameId, documentId } = sender;
+  if (!Number.isInteger(tabId) || (tabId as number) < 0) return null;
+  if (!Number.isInteger(frameId) || (frameId as number) < 0) return null;
+  if (typeof documentId !== 'string' || documentId === '') return null;
+  return { tabId: tabId as number, frameId: frameId as number, documentId };
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -87,7 +134,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'SIGN_IN_REQUEST':
     case 'APPROVE_REQUEST': {
       const origin = senderOrigin(sender);
-      if (isExtensionPage(sender) || !origin) {
+      const from = asker(sender);
+      if (isExtensionPage(sender) || !origin || !from) {
         sendResponse({ error: 'Sign requests come from web pages only' });
         return false;
       }
@@ -95,7 +143,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         msg.type === 'SIGN_IN_REQUEST'
           ? prepareSignIn(msg.challenge, origin)
           : loadPins().then(pins => prepareApproval(msg.request, origin, pins));
-      prepare.then(askPerson, refusal).then(sendResponse);
+      prepare.then(p => askPerson(p, from)).catch(refusal).then(sendResponse);
       return true;
     }
 
@@ -108,20 +156,81 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
 
     case 'SIGN_DENIED':
-      pending.get(msg.requestId as string)?.({ error: 'User denied the request' });
-      pending.delete(msg.requestId as string);
-      return false;
+      deny(msg.requestId as string).then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false }),
+      );
+      return true;
 
     case 'GET_PENDING':
-      Promise.all([chrome.storage.session.get(`req_${msg.requestId as string}`), getSession()]).then(
-        ([d, session]) => {
-          const req = d[`req_${msg.requestId as string}`];
-          sendResponse(req ? { ...req, unlocked: !!session } : null);
-        },
-      );
+      getPending(msg.requestId as string).then(sendResponse, () => sendResponse(null));
       return true;
   }
 });
+
+// Closing the approval window is the person saying no.
+chrome.windows.onRemoved.addListener(windowId => {
+  windowClosed(windowId).catch(() => undefined);
+});
+
+async function windowClosed(windowId: number): Promise<void> {
+  const taken = await oneAtATime(async () => {
+    const found = await requestForWindow(windowId, Date.now());
+    if (!found) return null;
+    const record = await takeRequest(found[0], Date.now());
+    return record ? { requestId: found[0], record } : null;
+  });
+  if (taken) await refused(taken.requestId, taken.record);
+}
+
+// A worker that starts may find requests that ran out while no worker was running.
+void sweep();
+
+// What the approval window shows: the request itself, not where it came from. Missing or
+// expired: null, and the window says so.
+async function getPending(requestId: string): Promise<(Pending & { unlocked: boolean }) | null> {
+  const record = await getRequest(requestId, Date.now());
+  if (!record) return null;
+  return { ...record.pending, unlocked: !!(await getSession()) };
+}
+
+// Pushes the result to the document that asked. If that document is gone (closed, or
+// navigated away) the result is dropped.
+async function push(requestId: string, to: Asker, result: SignResult): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(
+      to.tabId,
+      { type: 'KEYSTONE_RESULT', requestId, result },
+      { frameId: to.frameId, documentId: to.documentId },
+    );
+  } catch {
+    // Nobody is listening any more.
+  }
+}
+
+// The person said no: the page is told, and the site has no requests left for a while.
+async function refused(requestId: string, record: RequestRecord): Promise<void> {
+  try {
+    await requestDenied(record.origin, Date.now());
+  } catch {
+    console.error('Keystone: could not record the refusal');
+  }
+  await push(requestId, record, { error: DENIED });
+}
+
+async function deny(requestId: string): Promise<void> {
+  const record = await oneAtATime(() => takeRequest(requestId, Date.now()));
+  if (record) await refused(requestId, record);
+}
+
+// Removes requests that ran out, closes their windows and tells their pages.
+async function sweep(): Promise<void> {
+  const expired = await oneAtATime(() => sweepExpired(Date.now()));
+  for (const [requestId, record] of expired) {
+    if (record.windowId !== null) chrome.windows.remove(record.windowId).catch(() => undefined);
+    void push(requestId, record, { error: TIMED_OUT });
+  }
+}
 
 async function setupFromHex(privkeyHex: string, password: string) {
   try {
@@ -195,23 +304,59 @@ function refusal(e: unknown): SignResult {
   return { error: 'Keystone could not check that request' };
 }
 
-// Every request that passed its checks opens the approval window, locked or not: the person
-// sees which site is asking, and for what, before anything is signed.
-async function askPerson(p: Pending): Promise<SignResult> {
+// Every request that passed its checks and the limits opens the approval window, locked or
+// not: the person sees which site is asking, and for what, before anything is signed. The page
+// gets the request's id now; the result is pushed to it when the person has decided.
+async function askPerson(p: Pending, from: Asker): Promise<{ requestId: string } | { error: string }> {
+  await sweep();
   const requestId = crypto.randomUUID();
-  await chrome.storage.session.set({ [`req_${requestId}`]: p });
 
-  await chrome.windows.create({
-    url: chrome.runtime.getURL(`approval.html?id=${requestId}`),
-    type: 'popup',
-    width: 420,
-    height: p.kind === 'sign-in' ? 360 : 480,
-    focused: true,
+  const refusedBecause = await oneAtATime(async () => {
+    const now = Date.now();
+    const open = await openRequests(now);
+    let reason: string | null;
+    try {
+      reason = await admitRequest(p.origin, open.map(([, r]) => r.origin), now);
+    } catch {
+      throw new StoreUnavailable();
+    }
+    if (reason) return reason;
+    await putRequest(requestId, {
+      pending: p,
+      origin: p.origin,
+      ...from,
+      windowId: null,
+      expiresAt: now + REQUEST_TTL_MS,
+    });
+    return null;
   });
+  if (refusedBecause) return { error: refusedBecause };
 
-  return new Promise(resolve => {
-    pending.set(requestId, resolve);
-  });
+  let windowId: number | undefined;
+  try {
+    const win = await chrome.windows.create({
+      url: chrome.runtime.getURL(`approval.html?id=${requestId}`),
+      type: 'popup',
+      width: 420,
+      height: p.kind === 'sign-in' ? 360 : 480,
+      focused: true,
+    });
+    windowId = win?.id;
+  } catch {
+    windowId = undefined;
+  }
+  if (windowId === undefined) {
+    await oneAtATime(() => takeRequest(requestId, Date.now()));
+    return { error: 'Keystone could not open its approval window' };
+  }
+
+  // The window is the only way to answer, so the request must know it: closing it is Deny.
+  // If the request was decided in the meantime there is nothing left to note.
+  await oneAtATime(() => setRequestWindow(requestId, windowId, Date.now()));
+  // While this worker lives it closes the window on time. If it is stopped first, the next
+  // worker to start does (sweep), and a request past its time is never signed either way.
+  setTimeout(() => void sweep(), REQUEST_TTL_MS + 100);
+  return { requestId };
 }
 
 // Service keys pinned per site, from the first request the person approved there.
@@ -221,23 +366,26 @@ async function loadPins(): Promise<Pins> {
 }
 
 // No password means the person approved while unlocked: sign with the session seed.
+// Signs only for a request that is still waiting, and only once: the request is taken out of
+// the store before anything is signed, so a second Approve, from this worker or the next,
+// finds nothing. `{}` tells the window it can close; it does not mean anything was signed.
 async function handleApproved(requestId: string, password: string | undefined): Promise<{ error?: string }> {
-  const finish = (result: SignResult) => {
-    pending.get(requestId)?.(result);
-    pending.delete(requestId);
+  // Ends the request with an error, if it is still waiting.
+  const finish = async (result: SignResult) => {
+    const record = await oneAtATime(() => takeRequest(requestId, Date.now()));
+    if (record) await push(requestId, record, result);
   };
 
   try {
-    const reqData = await chrome.storage.session.get(`req_${requestId}`);
-    const req = reqData[`req_${requestId}`] as Pending | undefined;
-    if (!req) {
-      finish({ error: 'Request expired or already handled' });
+    if (!(await getRequest(requestId, Date.now()))) {
+      // Missing, expired or already decided: nothing to sign. Clear away what ran out.
+      await sweep();
       return {};
     }
 
     const storage = await chrome.storage.local.get(['encryptedSeed', 'keyFormat']);
     if (!storage['encryptedSeed']) {
-      finish({ error: 'No key configured' });
+      await finish({ error: 'No key configured' });
       return {};
     }
 
@@ -248,7 +396,7 @@ async function handleApproved(requestId: string, password: string | undefined): 
       } catch (e) {
         // A key this build refuses to open is not a wrong password: asking again cannot help.
         if (e instanceof KeyFormatError) {
-          finish({ error: e.message });
+          await finish({ error: e.message });
           return {};
         }
         return { error: 'WRONG_PASSWORD' };
@@ -260,21 +408,25 @@ async function handleApproved(requestId: string, password: string | undefined): 
       seed = session;
     }
 
-    await chrome.storage.session.remove(`req_${requestId}`);
-    const pins = await loadPins();
-    let toSign: ToSign;
+    // From here the request is this call's alone. Unlocking took time (Argon2id): the request
+    // may have run out, been denied, or been approved by another click in the meantime.
+    const record = await oneAtATime(() => takeRequest(requestId, Date.now()));
+    if (!record) return {};
+    const req = record.pending;
+    let result: SignResult;
     try {
-      toSign = await contentToSign(req, pins);
+      const pins = await loadPins();
+      const toSign: ToSign = await contentToSign(req, pins);
+      const pinned = pinAfterApproval(req, pins, nowSeconds());
+      if (pinned) await chrome.storage.local.set({ pins: pinned });
+      result = { signed: signMessage(seed, toSign.kind, toSign.content) };
     } catch (e) {
-      finish(refusal(e));
-      return {};
+      result = refusal(e);
     }
-    const pinned = pinAfterApproval(req, pins, nowSeconds());
-    if (pinned) await chrome.storage.local.set({ pins: pinned });
-    finish({ signed: signMessage(seed, toSign.kind, toSign.content) });
+    await push(requestId, record, result);
     return {};
   } catch (e) {
-    finish({ error: (e as Error).message });
+    await finish({ error: (e as Error).message });
     return {};
   }
 }
@@ -282,15 +434,16 @@ async function handleApproved(requestId: string, password: string | undefined): 
 // The person chose to forget a site's old key after seeing it change. Nothing is signed; the
 // site has to ask again, and is then treated as new.
 async function forgetPin(requestId: string): Promise<{ ok: boolean }> {
-  const reqData = await chrome.storage.session.get(`req_${requestId}`);
-  const req = reqData[`req_${requestId}`] as Pending | undefined;
-  if (!req || req.kind !== 'blocked') return { ok: false };
+  const record = await oneAtATime(async () => {
+    const waiting = await getRequest(requestId, Date.now());
+    if (!waiting || waiting.pending.kind !== 'blocked') return null;
+    return takeRequest(requestId, Date.now());
+  });
+  if (!record) return { ok: false };
   const pins = await loadPins();
-  delete pins[req.origin];
+  delete pins[record.origin];
   await chrome.storage.local.set({ pins });
-  await chrome.storage.session.remove(`req_${requestId}`);
-  pending.get(requestId)?.({ error: 'The site’s old key was forgotten. Ask again.' });
-  pending.delete(requestId);
+  await push(requestId, record, { error: 'The site’s old key was forgotten. Ask again.' });
   return { ok: true };
 }
 
