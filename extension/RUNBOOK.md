@@ -84,8 +84,8 @@ Things you need:
 
 It is wrong because the extension does send data off the device: a site that asks
 gets the public key and the signed sign-in and approval results, and pairing a
-device (on the `feat/add-device-qr` branch, not yet on master) contacts the site and
-the relay. Plan item 2.1 replaces this draft with an
+device (`docs/PAIRING.md`) contacts the site and its relay, each only after the person
+allows that origin. Plan item 2.1 replaces this draft with an
 accurate policy; until then there is no policy to publish.
 
 ---
@@ -237,11 +237,17 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
 - Pages reach the worker with three messages only, `GET_PUBKEY`,
   `SIGN_IN_REQUEST` and `APPROVE_REQUEST`. Setup, unlock and approving come
   from the extension's own pages; the worker ignores them from anywhere else.
+- Adding a device (`docs/PAIRING.md`) starts in the popup and runs in the worker
+  (`src/pair-flow.ts`): the pairing's secrets stay in the worker and
+  `chrome.storage.session`. The worker reaches a site and its relay through
+  `optional_host_permissions`, asked per origin; the development build may reach
+  this machine without asking.
 - `manifest.config.ts` is the one manifest (`vite.config.ts` builds it). Its CSP
   allows `wasm-unsafe-eval`, which WebAssembly needs, and nothing else.
 - Tests: `npm test` (unit, against `test-vectors/`, through the WebAssembly
   build), `npm run test:e2e` (Playwright, `e2e/*.pw.ts`: the approval window's
-  gate, and requests across a stopped worker and the limits), and
+  gate, requests across a stopped worker and the limits, and adding a device against
+  a stand-in front desk and the real relay, which `npm run test:e2e` builds first), and
   `e2e/signing.js`, which loads the built extension in Chrome and
   checks every result with keystone-core (run both on `npm run build:dev`; their test
   pages are on localhost). Building needs Rust: `npm run build`, `npm run build:dev` and

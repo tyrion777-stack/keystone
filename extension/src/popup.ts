@@ -1,5 +1,6 @@
 // A module, as Vite bundles it: without this, tsc reads every page script as one global scope.
 import { newPasswordProblem, passwordStrength } from './password-strength';
+import { showPairing } from './popup-pairing';
 
 type View = 'setup' | 'backup' | 'locked' | 'main';
 
@@ -7,6 +8,8 @@ function show(view: View) {
   for (const v of ['setup', 'backup', 'locked', 'main'] as const) {
     (document.getElementById(`v-${v}`) as HTMLElement).hidden = v !== view;
   }
+  // Adding a device is offered while unlocked; if the key locks meanwhile, ask to unlock.
+  if (view === 'main') showPairing(() => show('locked'));
 }
 
 function setErr(id: string, msg: string) {

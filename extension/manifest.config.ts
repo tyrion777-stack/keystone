@@ -12,7 +12,11 @@ type CrxManifest = Exclude<ManifestV3Export, Promise<unknown> | ((...args: never
 type ContentScript = NonNullable<CrxManifest['content_scripts']>[number] & {
   world?: 'ISOLATED' | 'MAIN';
 };
-export type ManifestV3 = Omit<CrxManifest, 'content_scripts'> & { content_scripts?: ContentScript[] };
+// crxjs's type also lacks optional_host_permissions (Chrome 102).
+export type ManifestV3 = Omit<CrxManifest, 'content_scripts'> & {
+  content_scripts?: ContentScript[];
+  optional_host_permissions?: string[];
+};
 
 const PRODUCTION_MATCHES = ['https://*/*'];
 const DEV_ONLY_MATCHES = ['http://localhost/*', 'http://127.0.0.1/*'];
@@ -32,6 +36,11 @@ export function manifestFor(mode: string): ManifestV3 {
     description:
       'Your cryptographic identity for the web. Sign in anywhere — no passwords, no accounts.',
     permissions: ['storage', 'windows'],
+    // Adding a device: the worker calls the site's pairing endpoints and its relay. Each
+    // origin is asked for when the person starts a pairing there, never granted up front.
+    optional_host_permissions: [...PRODUCTION_MATCHES],
+    // The development build reaches this machine without asking, for local test pages.
+    ...(mode === 'development' ? { host_permissions: [...DEV_ONLY_MATCHES] } : {}),
     content_security_policy: {
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     },

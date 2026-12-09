@@ -238,6 +238,53 @@ account's other devices (`DeviceAdded`).
 
 `pair/cancel` with the token ends the pairing.
 
+### What the extension does as E
+
+The code is `extension/src/pairing.ts` (the checks), `pair-relay.ts` (the relay) and
+`pair-flow.ts` (the flow, in the background worker).
+
+- **Where.** Pairing is started from the extension's popup, for the https site in the current
+  tab, as Chrome reports it. The extension reaches the site and its relay only with the
+  person's permission for each origin, asked the first time (`optional_host_permissions`). A
+  development build also pairs on `http://localhost` and `127.0.0.1`; the shipped build
+  refuses both, and a relay there.
+- **Sign-in.** `GET {origin}/api/auth/keystone?pubkey=<key>` answers `{"challenge": …}`. The
+  extension signs `sign_in_content(origin, challenge, iat)` as kind `signin` and posts
+  `{challenge, signed}` to `pair/init`. It never signs a bare challenge, and a challenge that
+  is not lowercase hex of 16 to 64 bytes is not signed at all.
+- **No fallback.** A `404` from `pair/init` (or from the challenge) is shown as "This site does
+  not support secure device pairing yet". No older flow is tried.
+- **The answer** must be `200` with exactly a `pairing_id` (32 hex), a `claim_token` (64 hex)
+  and a signed request. The request is verified with old-form signatures refused, and must be
+  a pair request, for the tab's origin, for that `pairing_id`, not past `expires_at` by the
+  extension's own clock.
+- **Pins.** A different service key than the one pinned for the origin is blocked and the
+  pairing cancelled. A different relay under the same key is shown, old and new, and nothing
+  goes on until the person accepts that very relay. Key and relay are pinned when the pairing
+  goes ahead, that is when the room is opened.
+- **Secrets.** The one-time secret key, the `claim_token`, the desktop's room secret and the
+  `pairing_id` live in the worker and in `chrome.storage.session` only. The popup is sent the
+  QR code as a grid of modules, later the new key's fingerprint, and never any of them. They
+  are removed when the pairing is confirmed, cancelled, refused or out of time; the one-time
+  key and the room secrets already when the claim is handed in.
+- **The QR code** is drawn at 300 px a side or more, error correction M, with a 4-module quiet
+  zone.
+- **The wait** on the relay is in the worker, so closing the popup ends nothing. The relay
+  gives the desktop's place in a room once: if Chrome stops the worker during the wait, the
+  pairing is ended and cancelled at S, and the person starts again. After the claim is handed
+  in a restarted worker carries on from the stored state.
+- **The frame** from the relay is the bare envelope. It is bounded (4096 bytes, exactly `v`,
+  `e`, `iv`, `ct`), opened with the one-time key and checked with `verify_pair_claim` before
+  anything is posted. One that fails ends the pairing: the room carries one answer.
+- **Confirm.** The popup shows the new key's fingerprint and an input. The code is typed, never
+  shown. The button takes no focus, works only after the view has been shown and focused for a
+  full second, again after every refocus, and only for the person's own click or key. The
+  confirmation is signed as kind `pair` by the key that signed in.
+- **Refusals.** S answers a refused call with a status other than `200` and
+  `{"error": <the refusal's name>}`. `wrong_code` lets the person type again; the third wrong
+  code ends the pairing in the extension too. Anything else ends it. Cancel, and every ending
+  that is not a success or a timeout, posts `pair/cancel` with the token.
+
 ## Rules that hold throughout
 
 - **Single use.** Confirmed, cancelled, expired or failed three times: the pairing is deleted.
