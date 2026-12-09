@@ -48,6 +48,21 @@ describe('manifestFor', () => {
     }
   });
 
+  // Adding a device: the worker calls the site's pairing endpoints and its relay. In the
+  // shipped build each origin is asked for when the person starts a pairing there.
+  it('production: host access is optional and https only, nothing granted up front', () => {
+    const m = manifestFor('production');
+    expect(m.optional_host_permissions).toEqual(['https://*/*']);
+    expect(m.host_permissions).toBeUndefined();
+    expect(m.permissions).toEqual(['storage', 'windows']);
+  });
+
+  it('development: this machine is reachable without asking, and nothing else is', () => {
+    const m = manifestFor('development');
+    expect(m.host_permissions).toEqual(['http://localhost/*', 'http://127.0.0.1/*']);
+    expect(m.optional_host_permissions).toEqual(['https://*/*']);
+  });
+
   it('declares no web_accessible_resources', () => {
     expect(manifestFor('production').web_accessible_resources).toBeUndefined();
     expect(manifestFor('development').web_accessible_resources).toBeUndefined();

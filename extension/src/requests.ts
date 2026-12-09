@@ -27,6 +27,11 @@ export interface Pin {
   serviceKey: string;
   service: string;
   since: number;
+  /**
+   * The relay remembered for the site, from the first pairing made there, and changed only
+   * when the person accepts a new one (pairing.ts). Absent in pins made by approvals alone.
+   */
+  relay?: string;
 }
 
 export type Pins = Record<string, Pin>;

@@ -21,18 +21,8 @@ export function seedFromHex(hex: string): Uint8Array {
 }
 
 // --- Signing ---
-// The old form, with no kind. Mirrors the deprecated Identity::sign() in core/src/identity.rs:
-//   1. Blake3 hash the challenge string
-//   2. Hex-encode the hash
-//   3. Ed25519 sign the hex string as UTF-8 bytes
-// Nothing the extension signs for a page goes through this any more; signMessage does.
-
-export function signChallenge(seed: Uint8Array, challenge: string): string {
-  const hashBytes = blake3(new TextEncoder().encode(challenge));
-  const hashHex = bytesToHex(hashBytes);
-  const sig = ed25519.sign(new TextEncoder().encode(hashHex), seed);
-  return bytesToHex(sig);
-}
+// The old form, a signature over the content hash alone with no kind, is not made here any
+// more: nothing in the extension signs a bare challenge.
 
 // A SignedMessage of one kind, as Identity::sign_as() in core makes it: the content, its Blake3
 // hex, and the signature over "keystone/v1/" + kind + 0x00 + that hex. The kind is in the signed

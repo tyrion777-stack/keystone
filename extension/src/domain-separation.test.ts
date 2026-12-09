@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { ed25519 } from '@noble/curves/ed25519';
 import { blake3 } from '@noble/hashes/blake3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { signChallenge, signMessage } from './crypto';
+import { signMessage } from './crypto';
+import { signChallenge } from './test/legacy-sign';
 import { contentToSign, prepareApproval, prepareSignIn } from './requests';
 import {
   KeystoneCoreError,

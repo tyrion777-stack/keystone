@@ -50,6 +50,10 @@ export function installFakeChrome() {
   let listener: Listener | null = null;
   const windowListeners: ((windowId: number) => void)[] = [];
   let nextWindowId = 100;
+  // What the person is looking at: the active tab of the last focused browser window.
+  const active = { url: 'https://desk.example.com/account' };
+  // Origins the extension may reach (host permissions), as match patterns.
+  const granted = new Set<string>();
   const chrome = {
     runtime: {
       id: EXT_ID,
@@ -63,6 +67,14 @@ export function installFakeChrome() {
       remove: vi.fn(async (_windowId: number): Promise<void> => undefined),
       update: vi.fn(async (_windowId: number, _info: unknown): Promise<void> => undefined),
       onRemoved: { addListener: (f: (windowId: number) => void) => { windowListeners.push(f); } },
+      getLastFocused: vi.fn(async (_query?: unknown) => ({ tabs: [{ active: true, url: active.url }] })),
+    },
+    permissions: {
+      contains: vi.fn(async (p: { origins?: string[] }) => (p.origins ?? []).every(o => granted.has(o))),
+      request: vi.fn(async (p: { origins?: string[] }) => {
+        for (const o of p.origins ?? []) granted.add(o);
+        return true;
+      }),
     },
     tabs: {
       sendMessage: vi.fn(
@@ -116,5 +128,5 @@ export function installFakeChrome() {
     listener(msg, { id: senderId, url: `chrome-extension://${senderId}/service-worker-loader.js` }, () => {});
   }
 
-  return { chrome, local, session, sendFromPopup, sendFromPage, sendFromWorker, closeWindow };
+  return { chrome, local, session, active, granted, sendFromPopup, sendFromPage, sendFromWorker, closeWindow };
 }

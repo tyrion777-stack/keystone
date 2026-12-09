@@ -67,6 +67,27 @@
     .strength[data-score="2"] .strength-fill { width: 50%; background: #ca8a04; }
     .strength[data-score="3"] .strength-fill { width: 75%; background: #16a34a; }
     .strength[data-score="4"] .strength-fill { width: 100%; background: #15803d; }
+    .pair { border-top: 1px solid #e5e7eb; margin-top: 16px; padding-top: 14px; }
+    .pair-title { font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .pair p { margin: 0 0 10px; font-size: 12px; color: #333; overflow-wrap: anywhere; }
+    .pair .note { color: #888; font-size: 11px; }
+    .pair .warning {
+      background: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px;
+      padding: 8px 10px; color: #991b1b;
+    }
+    .pair-result { border-radius: 6px; padding: 10px; margin-top: 10px; background: #fef2f2; border: 1px solid #fca5a5; }
+    .pair-result[data-outcome="added"] { background: #f0fdf4; border-color: #86efac; }
+    .fingerprint {
+      font-family: monospace; font-size: 15px; letter-spacing: 0.5px; text-align: center;
+      background: #f4f4f5; border-radius: 6px; padding: 10px; margin: 0 0 10px; user-select: all;
+    }
+    #p-code { font-family: monospace; font-size: 20px; letter-spacing: 6px; text-align: center; }
+    #p-qr { display: block; margin: 0 auto 10px; image-rendering: pixelated; }
+    #p-left { color: #888; font-size: 11px; text-align: right; }
+    .btn:disabled { background: #9ca3af; cursor: default; }
+    /* The QR code needs the room: at least 300 px a side, inside Chrome's 800 x 600 popup. */
+    body.pairing-qr { width: 460px; padding-top: 12px; }
+    body.pairing-qr .sub, body.pairing-qr #m-key, body.pairing-qr .pair-title { display: none; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -114,9 +135,51 @@
 
   <!-- View: unlocked -->
   <div id="v-main" hidden>
-    <div class="key-label">Your public key</div>
-    <div class="pubkey" id="m-pubkey" title="Click to copy"></div>
-    <button class="btn btn-ghost" id="m-lock">Lock</button>
+    <div id="m-key">
+      <div class="key-label">Your public key</div>
+      <div class="pubkey" id="m-pubkey" title="Click to copy"></div>
+      <button class="btn btn-ghost" id="m-lock">Lock</button>
+    </div>
+
+    <!-- Adding a device (src/popup-pairing.ts). Nothing here takes focus by itself. -->
+    <div class="pair" id="pair" hidden>
+      <div class="pair-title">Add a device</div>
+
+      <div id="p-idle">
+        <p id="p-site"></p>
+        <button class="btn" id="p-start" type="button" disabled>Add a device</button>
+        <p class="note" id="p-permission-note" hidden>Chrome may ask to let Keystone reach this site. If this window closes when it asks, open Keystone again and press the button once more.</p>
+        <div class="pair-result" id="p-result" hidden>
+          <p id="p-result-text"></p>
+          <button class="btn btn-ghost" id="p-dismiss" type="button">OK</button>
+        </div>
+      </div>
+
+      <div id="p-relay" hidden>
+        <p id="p-relay-text"></p>
+        <p class="warning" id="p-relay-warning" hidden></p>
+        <button class="btn" id="p-continue" type="button" disabled>Continue</button>
+      </div>
+
+      <div id="p-waiting" hidden>
+        <canvas id="p-qr" width="300" height="300"></canvas>
+        <p id="p-waiting-text"></p>
+      </div>
+
+      <div id="p-claimed" hidden>
+        <p id="p-claimed-text"></p>
+        <div class="fingerprint" id="p-fingerprint"></div>
+        <label for="p-code">Code shown on the phone</label>
+        <input id="p-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false" placeholder="000000">
+        <button class="btn" id="p-confirm" type="button" disabled>Add this device</button>
+      </div>
+
+      <div id="p-active" hidden>
+        <button class="btn btn-ghost" id="p-cancel" type="button">Cancel</button>
+        <div id="p-left"></div>
+      </div>
+      <div class="error" id="p-error"></div>
+    </div>
   </div>
 
   <script type="module" src="./src/popup.ts"></script>

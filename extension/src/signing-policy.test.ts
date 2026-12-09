@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { hexToBytes } from '@noble/hashes/utils';
 import { isSignInChallenge } from './signing-policy';
-import { signChallenge } from './crypto';
+import { signChallenge } from './test/legacy-sign';
 
 function vectors(name: string) {
   const path = fileURLToPath(new URL(`../../test-vectors/${name}`, import.meta.url));

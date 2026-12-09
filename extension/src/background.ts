@@ -33,6 +33,7 @@ import {
 } from './pending-store';
 import { admitRequest, requestDenied } from './rate-limit';
 import { newPasswordProblem } from './password-strength';
+import { createPairing } from './pair-flow';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 
 // The life of a page's request. Chrome stops this worker when it has been idle for about
@@ -165,6 +166,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'GET_PENDING':
       getPending(msg.requestId as string).then(sendResponse, () => sendResponse(null));
       return true;
+
+    default: {
+      // Adding a device (pair-flow.ts): PAIR_* messages, from the extension's own pages only
+      // (the check at the top of this listener).
+      const answer = pairing.handle(msg as Record<string, unknown>);
+      if (!answer) return false;
+      answer.then(sendResponse, () => sendResponse({ error: 'Keystone could not do that' }));
+      return true;
+    }
   }
 });
 
@@ -185,6 +195,10 @@ async function windowClosed(windowId: number): Promise<void> {
 
 // A worker that starts may find requests that ran out while no worker was running.
 void sweep();
+
+// Adding a device. The pairing's secrets stay in this worker and chrome.storage.session.
+const pairing = createPairing({ seed: () => getSession() });
+void pairing.resume();
 
 // What the approval window shows: the request itself, not where it came from. Missing or
 // expired: null, and the window says so.
