@@ -8,8 +8,10 @@ export function hasKey(): boolean {
 	return !!localStorage.getItem(KEY_SEED);
 }
 
-export function saveKey(encryptedHex: string, pubkeyHex: string): void {
-	localStorage.setItem(KEY_SEED,   encryptedHex);
+// The sealed key as key-blob.ts stores it: base64 of a v3 blob. An earlier build left hex (its
+// own v2), which is still opened but never written.
+export function saveKey(sealedKey: string, pubkeyHex: string): void {
+	localStorage.setItem(KEY_SEED,   sealedKey);
 	localStorage.setItem(KEY_PUBKEY, pubkeyHex);
 }
 

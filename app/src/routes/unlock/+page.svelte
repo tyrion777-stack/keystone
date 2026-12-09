@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { decryptSeed } from '$lib/crypto';
+	import { openStoredSeed } from '$lib/key-blob';
 	import { loadEncryptedSeed, loadPubkey, hasKey } from '$lib/storage';
 	import { session } from '$lib/session.svelte';
 
@@ -16,10 +16,11 @@
 		error = ''; loading = true;
 		await tick();
 		try {
-			const encHex = loadEncryptedSeed();
+			const stored = loadEncryptedSeed();
 			const pubkey = loadPubkey();
-			if (!encHex || !pubkey) { goto('/setup', { replaceState: true }); return; }
-			const seed = decryptSeed(encHex, password);
+			if (!stored || !pubkey) { goto('/setup', { replaceState: true }); return; }
+			// v3, or what an earlier build stored (key-blob.ts)
+			const seed = await openStoredSeed(stored, password);
 			session.unlock(seed, pubkey);
 			goto('/home', { replaceState: true });
 		} catch (e: unknown) {

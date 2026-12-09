@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         // seed, the backup screens and approvals never leave the app as an image. Set before
         // super.onCreate so the first frame is already covered.
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        registerPlugin(SeedVaultPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

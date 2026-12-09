@@ -100,6 +100,9 @@ async function loadCore() {
   await pw[0].type('correct horse battery');
   await pw[1].type('correct horse battery');
   await page.evaluate(() => [...document.querySelectorAll('button')].find(b => /generate|create/i.test(b.textContent) && !b.classList.contains('outline')).click());
+  // The new key is stored; the screen offers a backup. Skipped here: e2e/backup.cjs makes one.
+  await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Skip'), { timeout: 30000 });
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip').click());
   await page.waitForFunction(() => location.pathname === '/home', { timeout: 30000 });
   const pubkey = await page.evaluate(() => localStorage.getItem('ks_pubkey_hex'));
   check(/^[0-9a-f]{64}$/.test(pubkey), 'identity created');
