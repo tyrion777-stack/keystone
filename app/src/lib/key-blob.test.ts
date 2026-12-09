@@ -38,7 +38,7 @@ const vectors = JSON.parse(readFileSync(
 const rawB64 = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
 // One v3 blob for the tests that only read one: each Argon2id run costs seconds.
-let V3 = new Uint8Array();
+let V3: Uint8Array = new Uint8Array();
 beforeAll(async () => {
 	V3 = await encryptSeed(FIXTURE_SEED, FIXTURE_PASSWORD);
 }, SLOW);

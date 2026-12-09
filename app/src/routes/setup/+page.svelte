@@ -1,96 +1,187 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { generateSeed, encryptSeed, getPublicKeyHex, seedFromHex } from '$lib/crypto';
+	import { generateSeed, getPublicKeyHex, seedFromHex } from '$lib/crypto';
+	import { blobToBase64, encryptSeed } from '$lib/key-blob';
+	import { openBackupFile, parseBackupFile } from '$lib/backup-file';
+	import { MIN_PASSWORD_CODE_POINTS, newPasswordProblem } from '$lib/password-strength';
+	import { SeedVault } from '$lib/seed-vault';
 	import { saveKey } from '$lib/storage';
 	import { session } from '$lib/session.svelte';
+	import StrengthMeter from '$lib/StrengthMeter.svelte';
 
-	type Mode = 'choose' | 'generate' | 'import';
+	// 'hex' is the raw private key typed or pasted; 'file' is a backup file made by this app or
+	// the extension. 'done' is the screen after a new key is stored.
+	type Mode = 'choose' | 'generate' | 'hex' | 'file' | 'done';
 	let mode      = $state<Mode>('choose');
 	let password  = $state('');
 	let confirm   = $state('');
 	let importHex = $state('');
+	let revealHex = $state(false);
 	let loading   = $state(false);
 	let error     = $state('');
 
+	// A backup file that has been picked and read strictly, and the password it was sealed with.
+	let backupText     = $state('');
+	let backupPubkey   = $state('');
+	let backupPassword = $state('');
+
+	const titles: Record<Mode, string> = {
+		choose: 'Keystone', generate: 'New identity', hex: 'Import key', file: 'Import backup', done: 'Identity ready'
+	};
+
 	function validate(): boolean {
-		if (password.length < 8) { error = 'Password must be at least 8 characters.'; return false; }
+		const problem = newPasswordProblem(password);
+		if (problem) { error = `${problem}.`; return false; }
 		if (password !== confirm) { error = 'Passwords do not match.'; return false; }
 		return true;
 	}
 
-	async function handleGenerate() {
+	function reset(next: Mode) {
+		mode = next; error = '';
+		password = ''; confirm = ''; importHex = ''; revealHex = false;
+		backupText = ''; backupPubkey = ''; backupPassword = '';
+	}
+
+	// Seals the key with the app password (v3) and stores it. The password fields are emptied.
+	async function store(seed: Uint8Array): Promise<void> {
+		const pubkey = getPublicKeyHex(seed);
+		const blob   = await encryptSeed(seed, password);
+		saveKey(blobToBase64(blob), pubkey);
+		session.unlock(seed, pubkey);
+		password = ''; confirm = ''; importHex = ''; backupPassword = ''; backupText = '';
+	}
+
+	async function run(what: () => Promise<void>, failed: string) {
 		if (!validate()) return;
 		error = ''; loading = true;
 		await tick();
 		try {
-			const seed      = generateSeed();
-			const encrypted = encryptSeed(seed, password);
-			const pubkey    = getPublicKeyHex(seed);
-			saveKey(encrypted, pubkey);
-			session.unlock(seed, pubkey);
-			goto('/home');
+			await what();
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Setup failed.';
+			error = e instanceof Error ? e.message : failed;
 		} finally {
 			loading = false;
 		}
 	}
 
-	async function handleImport() {
-		if (!validate()) return;
-		error = ''; loading = true;
-		await tick();
+	const handleGenerate = () => run(async () => {
+		await store(generateSeed());
+		mode = 'done';
+	}, 'Setup failed.');
+
+	const handleHex = () => run(async () => {
+		await store(seedFromHex(importHex.trim().toLowerCase()));
+		mode = 'done';
+	}, 'Import failed.');
+
+	async function chooseFile() {
+		error = '';
 		try {
-			const seed      = seedFromHex(importHex.trim().toLowerCase());
-			const encrypted = encryptSeed(seed, password);
-			const pubkey    = getPublicKeyHex(seed);
-			saveKey(encrypted, pubkey);
-			session.unlock(seed, pubkey);
-			goto('/home');
+			const picked = await SeedVault.openBackupFile();
+			if (picked.cancelled || typeof picked.text !== 'string') return;
+			// Read strictly before anything is shown or any password is asked for.
+			const parsed = parseBackupFile(picked.text);
+			backupText   = picked.text;
+			backupPubkey = parsed.pubkey;
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Import failed.';
-		} finally {
-			loading = false;
+			backupText = ''; backupPubkey = '';
+			error = e instanceof Error ? e.message : 'The file could not be read.';
 		}
 	}
 
-	// Let the UI render the loading state before Argon2id blocks the thread
+	const handleFile = () => run(async () => {
+		const opened = await openBackupFile(backupText, backupPassword);
+		await store(opened.seed);
+		// The key came from a backup, so there is one already.
+		goto('/home', { replaceState: true });
+	}, 'Import failed.');
+
+	// Let the UI render the loading state in case Argon2id has to run on this thread
 	function tick() { return new Promise(r => setTimeout(r, 30)); }
 </script>
 
 <div class="page">
+	<h1>{titles[mode]}</h1>
+
 	{#if mode === 'choose'}
-		<h1>Keystone</h1>
 		<p class="sub">Your cryptographic identity</p>
-		<button onclick={() => mode = 'generate'}>Generate new identity</button>
-		<button class="outline" onclick={() => mode = 'import'}>Import existing key</button>
+		<button onclick={() => reset('generate')}>Generate new identity</button>
+		<button class="outline" onclick={() => reset('file')}>Import from a backup file</button>
+		<button class="outline" onclick={() => reset('hex')}>Import a raw private key</button>
+
+	{:else if mode === 'done'}
+		<p class="sub">Your key is stored on this phone only.</p>
+		<p class="note">
+			If this phone is lost or reset, the key is gone unless you have a backup. A backup is a
+			file sealed with a password you choose.
+		</p>
+		<button onclick={() => goto('/backup', { replaceState: true })}>Back up now</button>
+		<button class="ghost" onclick={() => goto('/home', { replaceState: true })}>Skip</button>
 
 	{:else}
-		<h1>{mode === 'generate' ? 'New identity' : 'Import key'}</h1>
 		{#if error}<p class="error">{error}</p>{/if}
 
-		{#if mode === 'import'}
-			<textarea
-				bind:value={importHex}
-				placeholder="64-character hex seed"
-				rows="3"
-				spellcheck="false"
-				autocomplete="off"
-			></textarea>
+		{#if mode === 'hex'}
+			<div class="field">
+				<input
+					class="mono"
+					type={revealHex ? 'text' : 'password'}
+					bind:value={importHex}
+					placeholder="Private key (64 hex characters)"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					data-testid="import-hex"
+				/>
+				<button type="button" class="ghost small" onclick={() => revealHex = !revealHex}>
+					{revealHex ? 'Hide' : 'Reveal'}
+				</button>
+			</div>
 		{/if}
 
-		<input type="password" bind:value={password} placeholder="Password (min 8 chars)" />
-		<input type="password" bind:value={confirm}  placeholder="Confirm password" />
-
-		{#if loading}
-			<p class="hint">Securing key…</p>
-		{:else}
-			<button onclick={mode === 'generate' ? handleGenerate : handleImport}>
-				{mode === 'generate' ? 'Create identity' : 'Import'}
-			</button>
+		{#if mode === 'file'}
+			{#if !backupPubkey}
+				<p class="note">Choose the backup file you saved from Keystone.</p>
+				<button onclick={chooseFile}>Choose backup file</button>
+			{:else}
+				<p class="label">This file says it holds the key</p>
+				<p class="pubkey" data-testid="backup-pubkey">{backupPubkey}</p>
+				<p class="note">Check that this is your identity. It is confirmed once the file is opened.</p>
+				<input
+					type="password"
+					bind:value={backupPassword}
+					placeholder="Backup password"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					data-testid="backup-password"
+				/>
+				<p class="label">A password for this phone</p>
+			{/if}
 		{/if}
 
-		<button class="ghost" onclick={() => { mode = 'choose'; error = ''; }}>← Back</button>
+		{#if mode !== 'file' || backupPubkey}
+			<input
+				type="password"
+				bind:value={password}
+				placeholder={`Password (at least ${MIN_PASSWORD_CODE_POINTS} characters)`}
+				autocomplete="new-password"
+			/>
+			<StrengthMeter {password} />
+			<input type="password" bind:value={confirm} placeholder="Confirm password" autocomplete="new-password" />
+
+			{#if loading}
+				<p class="hint">Securing key…</p>
+			{:else}
+				<button onclick={mode === 'generate' ? handleGenerate : mode === 'hex' ? handleHex : handleFile}>
+					{mode === 'generate' ? 'Create identity' : 'Import'}
+				</button>
+			{/if}
+		{/if}
+
+		{#if !loading}
+			<button class="ghost" onclick={() => reset('choose')}>← Back</button>
+		{/if}
 	{/if}
 </div>
 
@@ -103,14 +194,22 @@
 	}
 	h1 { font-size: 28px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; }
 	.sub { font-size: 13px; color: #8888aa; margin-bottom: 16px; }
-	input, textarea {
+	.note { font-size: 12px; color: #8888aa; text-align: center; max-width: 320px; line-height: 1.5; }
+	.label { font-size: 11px; color: #8888aa; letter-spacing: 2px; text-transform: uppercase; }
+	.pubkey {
+		width: 100%; max-width: 360px;
+		font-family: monospace; font-size: 12px; line-height: 1.7; word-break: break-all;
+		background: #181835; border: 1px solid #2a2a50; border-radius: 8px; padding: 14px;
+	}
+	input {
 		width: 100%; max-width: 360px;
 		border: 1px solid #2a2a50; border-radius: 8px;
 		padding: 14px; background: #181835; color: #fff;
 		font-family: inherit; font-size: 14px;
 	}
-	textarea { font-family: monospace; font-size: 12px; resize: none; }
-	input::placeholder, textarea::placeholder { color: #8888aa; }
+	input.mono { font-family: monospace; font-size: 12px; }
+	input::placeholder { color: #8888aa; }
+	.field { width: 100%; max-width: 360px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 	button {
 		width: 100%; max-width: 360px;
 		background: #5c6bc0; color: #fff; border: none;
@@ -123,6 +222,7 @@
 		background: transparent; border: 1px solid #2a2a50; color: #8888aa;
 	}
 	button.ghost { background: none; color: #8888aa; font-weight: 400; }
-	.error { color: #ef4444; font-size: 12px; }
+	button.small { width: auto; font-size: 11px; padding: 4px 8px; }
+	.error { color: #ef4444; font-size: 12px; text-align: center; max-width: 320px; }
 	.hint  { color: #8888aa; font-size: 12px; }
 </style>

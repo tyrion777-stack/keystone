@@ -49,6 +49,8 @@
 
 	<a href="/scan" class="btn">Scan to sign</a>
 
+	<a href="/backup" class="btn outline">Back up key</a>
+
 	<button class="outline" onclick={lock}>Lock</button>
 
 	{#if !confirmDelete}
@@ -100,6 +102,7 @@
 		letter-spacing: 1px; cursor: pointer; text-decoration: none;
 	}
 	.btn:hover { background: #6979d0; }
+	.btn.outline { background: transparent; border: 1px solid #2a2a50; color: #8888aa; }
 
 	button {
 		width: 100%; max-width: 360px;
