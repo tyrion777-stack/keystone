@@ -209,6 +209,12 @@ The centre of the design above.
 
 - [ ] Android: keys made in Keystore (StrongBox where present), unlocked by fingerprint; P-256
       everywhere, Ed25519 where the device supports it
+      - [x] A first step, not this item: the app's existing Ed25519 key is *stored* behind
+            Keystore keys (StrongBox where present, else the TEE), with optional unlock by a
+            strong biometric, in a vault outside the WebView and outside every backup
+            (`app/README.md`, `SECURITY_AND_PRIVACY_PLAN.md` section 6). The key is still made
+            in software and is in the app's memory while unlocked; a key that is made in the
+            chip and never leaves it is what this stage is for.
 - [ ] iPhone: Secure Enclave, P-256. Until an App Store release, the web app (the same SvelteKit
       build) on the home screen, using passkeys from stage 2
 - [ ] QR scanning on iPhone: Safari has no `BarcodeDetector`, so a JS decoder as fallback

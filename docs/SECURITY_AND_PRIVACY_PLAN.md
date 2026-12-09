@@ -234,7 +234,60 @@ characters:
 
 A file is read strictly: exactly these fields, at most 4 KiB, and the key inside must be the
 `pubkey` it names. What the app wrote before v3 (Argon2id at 32 MiB, no additional data) is
-still opened from the phone's own storage and never written or exported.
+still opened once, to move the key into the vault below, and never written or exported.
+
+**On the phone: the vault.** The app keeps the key in a vault of its own native code
+(`app/android/…/SeedVault.java`), not in the WebView. `app/src/lib/vault.ts` is the only module
+that stores or loads the key; `app/README.md` has the details and the device checks.
+
+```
+noBackupFilesDir/vault.json   {"format":1,"pubkey":…,"pw":{iv,ct},"bio":{iv,ct}}
+
+pw.ct   = AES-256-GCM(keystone.vault.pw.v1,  v3 blob,      aad = "keystone-vault-v1\0pw\0"  + pubkey)
+bio.ct  = AES-256-GCM(keystone.vault.bio.v1, 32-byte key,  aad = "keystone-vault-v1\0bio\0" + pubkey)
+```
+
+- `keystone.vault.pw.v1`: an Android Keystore key with no authentication. The v3 blob under it
+  is still sealed with the app password (Argon2id); the Keystore layer means a copy of the
+  file taken off the phone cannot be attacked at all.
+- `keystone.vault.bio.v1`: a Keystore key that needs a strong (Class 3) biometric for every
+  use and is destroyed when a fingerprint or face is added. Only present if the person turned
+  biometric unlock on. No PIN or pattern of the phone unlocks it; the app password is the
+  fallback.
+- Both keys are in StrongBox where the phone has one, otherwise in the TEE.
+- The unlocked key is in memory only, is overwritten with zeros on lock, and the app locks
+  60 seconds after it goes to the background and after 5 minutes idle.
+- A key an earlier build kept in the WebView's `localStorage` is moved into the vault at the
+  first unlock, and deleted from `localStorage` only after the vault has been read back.
+  After that, anything under the old `localStorage` names is deleted unread.
+- The app's data is excluded from Android backup and device transfer, screenshots are
+  blocked, and plugin calls are not logged.
+
+**What this does not cover (accepted, recorded here):**
+
+- **A lost or stolen phone.** Until revocation exists (`HARDWARE_KEYS_PLAN.md`, stage 5) a
+  key cannot be withdrawn. Whoever has the phone still needs the app password or the
+  owner's biometric, and the Keystore keys cannot be copied off it, but there is no way to
+  tell services to stop trusting the key. The person's remedy today is a backup file and a
+  new identity. Accepted until stage 5.
+- **Backups made before backups were turned off.** Builds before the no-backup change
+  allowed Android backup, and kept the password-sealed blob in `localStorage`. A cloud
+  backup or a device-transfer copy made then may still hold that blob (the app's v2:
+  Argon2id 32 MiB, and passwords could be as short as 8 characters). Nothing in the app can
+  reach or delete such a copy. It is protected only by the password it was sealed with; a
+  person who used a weak password then should make a new identity.
+- **The WebView's own files.** After the move, the old `localStorage` entries are removed
+  and the WebView's stored data is cleared, but the WebView's storage is a log that it
+  compacts when it chooses: the old password-sealed blob may stay on the phone's disk for a
+  while. It is inside the app's private directory and still sealed.
+- **A rooted or compromised phone while the app is unlocked.** The key is an Ed25519 seed in
+  the WebView's memory while unlocked, and it crosses from native code as a string, which
+  JavaScript cannot overwrite. Keys that never leave the chip are stage 6.
+- **Phones with no secure hardware.** The Keystore keys are then software keys of the
+  system. The home screen says so.
+- **The password slot needs no biometric.** Anyone who can run code as the app on this
+  phone can read the v3 blob and guess passwords against it at Argon2id's cost. That is the
+  same protection the blob had before; the vault adds that it cannot be done off the phone.
 
 **Sync — two approaches:**
 

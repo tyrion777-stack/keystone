@@ -3,8 +3,8 @@
 //   v3  0x03 || salt(16) || nonce(12) || ct(48)    77 bytes
 //       Argon2id (64 MiB, 3 passes, 1 lane) and AES-256-GCM with the 29-byte header as
 //       additional data. Byte for byte the v3 of extension/src/crypto.ts, pinned by
-//       test-vectors/key_blob_v3.json. The only format this app writes, in storage (as base64)
-//       and in a backup file (backup-file.ts).
+//       test-vectors/key_blob_v3.json. The only format this app writes: into the vault's
+//       password slot (vault.ts) and into a backup file (backup-file.ts).
 //
 //   v2  0x02 || salt(16) || nonce(12) || ct(48)    77 bytes, kept as hex
 //       What this app wrote before v3: Argon2id at 32 MiB, no additional data. Read only, to
@@ -109,7 +109,8 @@ export async function decryptLegacyAppV2(hex: string, password: string): Promise
 	}
 }
 
-// --- What storage holds: base64 of a v3 blob, or the hex an earlier build left ---
+// --- What earlier builds left in localStorage: base64 of a v3 blob, or the app's v2 as hex.
+//     Read once by vault.ts, to move the key into the vault ---
 
 export function storedKeyVersion(stored: string): 2 | 3 {
 	if (typeof stored === 'string' && APP_V2_HEX.test(stored)) return 2;
