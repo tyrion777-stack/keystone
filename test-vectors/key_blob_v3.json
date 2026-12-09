@@ -1,0 +1,107 @@
+{
+  "description": "The v3 encrypted key blob and the backup file that carries it. Made by test-vectors/tools/gen_key_blob_v3.py. The seeds and passwords are dummies.",
+  "argon2id": {
+    "m_kib": 65536,
+    "t": 3,
+    "p": 1,
+    "dk_len": 32
+  },
+  "valid": [
+    {
+      "name": "ascii password",
+      "password": "dummy-vector-password",
+      "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "pubkey": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+      "salt": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+      "nonce": "c0c1c2c3c4c5c6c7c8c9cacb",
+      "derived_key": "676435964d267fef207117eab34e47377a1ba554a789bb67ab771b4cb27cd871",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "file": "{\"keystone\":\"key-backup\",\"v\":3,\"pubkey\":\"03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8\",\"blob\":\"A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=\"}"
+    },
+    {
+      "name": "password outside ASCII",
+      "password": "cle\u0301-\ud83d\udd11-dummy-\u00fc\u00f1",
+      "seed": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
+      "pubkey": "bafc71bead3ac5e4b63e9c8216ee71a34aaec65722eedbca728b4e9b3ccce396",
+      "salt": "101112131415161718191a1b1c1d1e1f",
+      "nonce": "303132333435363738393a3b",
+      "derived_key": "4376763a59a2f1c2a056f6eb3d27ef97d080387864f0daa5722616631d459155",
+      "blob": "AxAREhMUFRYXGBkaGxwdHh8wMTIzNDU2Nzg5OjsqPgB5FF1+nHR2oiCujqXwrQe47GIPp7odxlmWPLP6LBqbdR66qX+j2kU4iB4LI2A=",
+      "file": "{\"keystone\":\"key-backup\",\"v\":3,\"pubkey\":\"bafc71bead3ac5e4b63e9c8216ee71a34aaec65722eedbca728b4e9b3ccce396\",\"blob\":\"AxAREhMUFRYXGBkaGxwdHh8wMTIzNDU2Nzg5OjsqPgB5FF1+nHR2oiCujqXwrQe47GIPp7odxlmWPLP6LBqbdR66qX+j2kU4iB4LI2A=\"}"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "wrong password",
+      "password": "dummy-vector-passwore",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "the password is another one"
+    },
+    {
+      "name": "version byte 0x02",
+      "password": "dummy-vector-password",
+      "blob": "AqChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "the version is in the additional data"
+    },
+    {
+      "name": "version byte 0x04",
+      "password": "dummy-vector-password",
+      "blob": "BKChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "unknown version"
+    },
+    {
+      "name": "salt bit flipped",
+      "password": "dummy-vector-password",
+      "blob": "A6GhoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "the salt derives the key and is in the additional data"
+    },
+    {
+      "name": "nonce bit flipped",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/BwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "the nonce is in the additional data"
+    },
+    {
+      "name": "ciphertext bit flipped",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJyssgb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBY=",
+      "why": "the ciphertext is authenticated"
+    },
+    {
+      "name": "tag bit flipped",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBc=",
+      "why": "the tag is checked"
+    },
+    {
+      "name": "no additional data",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2qP+J0P+XiAcQp3MESw26+o=",
+      "why": "sealed as the older v2 was, with no additional data, under the v3 marker"
+    },
+    {
+      "name": "additional data without the version byte",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2sd6KSQHuHhzYngB3UrLoV8=",
+      "why": "the additional data is all 29 header bytes, version first"
+    },
+    {
+      "name": "Argon2id at 32 MiB",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysvTWkrJsODUd+lOxPVuy3ydQ75IjnuQR/90rx93nWIhmL9mwB9l52dMka6G7iBgcFI=",
+      "why": "the key derivation is 64 MiB; a lighter one is another format"
+    },
+    {
+      "name": "one byte short",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouA==",
+      "why": "a v3 blob is exactly 77 bytes"
+    },
+    {
+      "name": "one byte long",
+      "password": "dummy-vector-password",
+      "blob": "A6ChoqOkpaanqKmqq6ytrq/AwcLDxMXGx8jJysshb+Q+spubydLmbyxev1a5aWbPKn0QTqCZYudxU04i2tX4KQYIEjDXyxQxPLeouBYA",
+      "why": "a v3 blob is exactly 77 bytes"
+    }
+  ]
+}
