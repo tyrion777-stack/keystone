@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { generateSeed, getPublicKeyHex, seedFromHex } from '$lib/crypto';
-	import { blobToBase64, encryptSeed } from '$lib/key-blob';
-	import { openBackupFile, parseBackupFile } from '$lib/backup-file';
+	import { onMount } from 'svelte';
+	import { generateSeed, seedFromHex } from '$lib/crypto';
+	import { parseBackupFile } from '$lib/backup-file';
 	import { MIN_PASSWORD_CODE_POINTS, newPasswordProblem } from '$lib/password-strength';
-	import { SeedVault } from '$lib/seed-vault';
-	import { saveKey } from '$lib/storage';
+	import { VaultError, create, enrolBiometric, importBackup, pickBackupFile, status } from '$lib/vault';
 	import { session } from '$lib/session.svelte';
 	import StrengthMeter from '$lib/StrengthMeter.svelte';
 
 	// 'hex' is the raw private key typed or pasted; 'file' is a backup file made by this app or
-	// the extension. 'done' is the screen after a new key is stored.
-	type Mode = 'choose' | 'generate' | 'hex' | 'file' | 'done';
+	// the extension. 'done' is the screen after a new key is stored: the nudge to back it up.
+	// 'biometric' comes after it, on a phone that has a fingerprint or face set up.
+	type Mode = 'choose' | 'generate' | 'hex' | 'file' | 'done' | 'biometric';
 	let mode      = $state<Mode>('choose');
 	let password  = $state('');
 	let confirm   = $state('');
@@ -26,8 +26,23 @@
 	let backupPassword = $state('');
 
 	const titles: Record<Mode, string> = {
-		choose: 'Keystone', generate: 'New identity', hex: 'Import key', file: 'Import backup', done: 'Identity ready'
+		choose: 'Keystone', generate: 'New identity', hex: 'Import key', file: 'Import backup', done: 'Identity ready',
+		biometric: 'Biometric unlock'
 	};
+
+	// Whether this phone can unlock with a biometric, asked once a key is stored.
+	let canBiometric = $state(false);
+	// Where to go once the biometric question is answered.
+	let after = $state('/home');
+
+	// A device that already has a key does not set up another over it.
+	onMount(async () => {
+		try {
+			if ((await status()).state !== 'none' && session.locked) goto('/unlock', { replaceState: true });
+		} catch {
+			error = 'The key store on this phone could not be read.';
+		}
+	});
 
 	function validate(): boolean {
 		const problem = newPasswordProblem(password);
@@ -42,13 +57,47 @@
 		backupText = ''; backupPubkey = ''; backupPassword = '';
 	}
 
-	// Seals the key with the app password (v3) and stores it. The password fields are emptied.
-	async function store(seed: Uint8Array): Promise<void> {
-		const pubkey = getPublicKeyHex(seed);
-		const blob   = await encryptSeed(seed, password);
-		saveKey(blobToBase64(blob), pubkey);
+	// Stores the key in the vault, sealed with the app password, and unlocks the session with
+	// it. The password fields are emptied.
+	async function stored(seed: Uint8Array, pubkey: string): Promise<void> {
 		session.unlock(seed, pubkey);
 		password = ''; confirm = ''; importHex = ''; backupPassword = ''; backupText = '';
+		canBiometric = await status().then(s => s.biometricAvailable === 'OK', () => false);
+	}
+
+	async function store(seed: Uint8Array): Promise<void> {
+		let pubkey: string;
+		try {
+			pubkey = await create(seed, password);
+		} catch (e) {
+			seed.fill(0);
+			throw e;
+		}
+		await stored(seed, pubkey);
+	}
+
+	// After the backup nudge: offer biometric unlock where the phone has it, then go on.
+	function proceed(target: string) {
+		after = target;
+		if (canBiometric && !session.locked) { error = ''; mode = 'biometric'; }
+		else goto(target, { replaceState: true });
+	}
+
+	async function turnOnBiometric() {
+		const seed = session.seed;
+		if (!seed) { goto('/unlock', { replaceState: true }); return; }
+		error = ''; loading = true;
+		try {
+			await enrolBiometric(seed);
+			goto(after, { replaceState: true });
+		} catch (e: unknown) {
+			// Backing out of the system prompt leaves the choice on screen.
+			if (!(e instanceof VaultError && e.code === 'CANCELLED')) {
+				error = 'Biometric unlock could not be turned on. You can try again from the home screen.';
+			}
+		} finally {
+			loading = false;
+		}
 	}
 
 	async function run(what: () => Promise<void>, failed: string) {
@@ -77,11 +126,11 @@
 	async function chooseFile() {
 		error = '';
 		try {
-			const picked = await SeedVault.openBackupFile();
-			if (picked.cancelled || typeof picked.text !== 'string') return;
+			const text = await pickBackupFile();
+			if (text === null) return;
 			// Read strictly before anything is shown or any password is asked for.
-			const parsed = parseBackupFile(picked.text);
-			backupText   = picked.text;
+			const parsed = parseBackupFile(text);
+			backupText   = text;
 			backupPubkey = parsed.pubkey;
 		} catch (e: unknown) {
 			backupText = ''; backupPubkey = '';
@@ -90,10 +139,10 @@
 	}
 
 	const handleFile = () => run(async () => {
-		const opened = await openBackupFile(backupText, backupPassword);
-		await store(opened.seed);
-		// The key came from a backup, so there is one already.
-		goto('/home', { replaceState: true });
+		const opened = await importBackup(backupText, backupPassword, password);
+		await stored(opened.seed, opened.pubkey);
+		// The key came from a backup, so there is one already: no nudge.
+		proceed('/home');
 	}, 'Import failed.');
 
 	// Let the UI render the loading state in case Argon2id has to run on this thread
@@ -115,8 +164,23 @@
 			If this phone is lost or reset, the key is gone unless you have a backup. A backup is a
 			file sealed with a password you choose.
 		</p>
-		<button onclick={() => goto('/backup', { replaceState: true })}>Back up now</button>
-		<button class="ghost" onclick={() => goto('/home', { replaceState: true })}>Skip</button>
+		<button onclick={() => proceed('/backup')}>Back up now</button>
+		<button class="ghost" onclick={() => proceed('/home')}>Skip</button>
+
+	{:else if mode === 'biometric'}
+		<p class="sub">Unlock with your fingerprint or face?</p>
+		<p class="note">
+			The key is then also kept behind this phone's biometric check, in its secure hardware.
+			Your password still unlocks the app, and is needed again if the phone's fingerprints or
+			face change.
+		</p>
+		{#if error}<p class="error">{error}</p>{/if}
+		{#if loading}
+			<p class="hint">Waiting for the phone…</p>
+		{:else}
+			<button onclick={turnOnBiometric}>Turn on</button>
+			<button class="ghost" onclick={() => goto(after, { replaceState: true })}>Not now</button>
+		{/if}
 
 	{:else}
 		{#if error}<p class="error">{error}</p>{/if}

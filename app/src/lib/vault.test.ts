@@ -216,14 +216,14 @@ describe('create', () => {
 		const before = native.file!.blob;
 		expect((await failure(vault.create(OTHER_SEED.slice(), PASSWORD))).message).toMatch(/already/);
 		expect(native.file).toMatchObject({ pubkey: PUBKEY, blob: before });
-		expect(calls('native.wipe')).toEqual([]);
+		expect(log.filter(l => l === 'native.wipe')).toEqual([]);
 	});
 
 	it('a vault that does not read back is taken away again', async () => {
 		native.readBack = { pubkey: PUBKEY, blob: bytesToHex(sealed).replace(/..$/, '00') };
 		await failure(vault.create(SEED.slice(), PASSWORD));
 		expect(native.file).toBeNull();
-		expect(calls('native.wipe')).toEqual(['native.wipe']);
+		expect(log.filter(l => l === 'native.wipe')).toEqual(['native.wipe']);
 	}, SLOW);
 });
 
@@ -464,7 +464,7 @@ describe('wipe', () => {
 		haveLegacy(APP_V2_HEX, FIXTURE_PUBKEY);
 		await vault.wipe();
 		expect(native.file).toBeNull();
-		expect(calls('native.wipe')).toEqual(['native.wipe']);
+		expect(log.filter(l => l === 'native.wipe')).toEqual(['native.wipe']);
 		expect(calls('native.wipeWebStorage')).toEqual(['native.wipeWebStorage']);
 		expect(store.has('ks_encrypted_seed')).toBe(false);
 		expect(store.has('ks_pubkey_hex')).toBe(false);
