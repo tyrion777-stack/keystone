@@ -215,6 +215,27 @@ encrypted_key = AES-256-GCM(
 )
 ```
 
+The phone app and the browser extension seal the key the same way, as the v3 blob
+(`app/src/lib/key-blob.ts`, `extension/src/crypto.ts`), pinned by
+`test-vectors/key_blob_v3.json`:
+
+```
+blob = 0x03 || salt(16) || nonce(12) || AES-256-GCM(key, nonce, seed, aad = the 29 bytes before)
+key  = Argon2id(password, salt, 64 MiB, 3 passes, 1 lane)
+```
+
+The app saves it as a backup file (`app/src/lib/backup-file.ts`), through the system file
+picker, after asking for the app password again and for a backup password of at least 12
+characters:
+
+```
+{"keystone":"key-backup","v":3,"pubkey":"<64 hex>","blob":"<base64 of the 77-byte blob>"}
+```
+
+A file is read strictly: exactly these fields, at most 4 KiB, and the key inside must be the
+`pubkey` it names. What the app wrote before v3 (Argon2id at 32 MiB, no additional data) is
+still opened from the phone's own storage and never written or exported.
+
 **Sync — two approaches:**
 
 Option A: **QR code / local transfer**
