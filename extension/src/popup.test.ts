@@ -175,7 +175,7 @@ describe('popup: connected sites', () => {
     await settle();
     await settle();
   }
-  const rows = () => [...el('c-list').querySelectorAll('li')];
+  const rows = () => Array.from(el('c-list').querySelectorAll('li'));
 
   beforeEach(() => {
     sites = [{ origin: A, since: 1_800_000_000 }, { origin: B, since: 1_800_000_500 }];

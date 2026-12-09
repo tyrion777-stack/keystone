@@ -23,7 +23,7 @@
    The challenge must be 16 to 64 bytes of lowercase hex. To test manually in the
    browser console:
    ```js
-   const pubkey = await window.keystone.getPublicKey()
+   const pubkey = await window.keystone.connect() // asks you first; then getPublicKey() answers at once
    const result = await window.keystone.signIn("00112233445566778899aabbccddeeff")
    console.log(result) // a SignedMessage naming this page's origin
    ```
@@ -234,9 +234,24 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
     pinned; a different key later shows a "Blocked" window with nothing to
     approve.
   Anything else is refused before a window opens.
-- Pages reach the worker with three messages only, `GET_PUBKEY`,
-  `SIGN_IN_REQUEST` and `APPROVE_REQUEST`. Setup, unlock and approving come
-  from the extension's own pages; the worker ignores them from anywhere else.
+- A site gets the public key only once the person has connected it
+  (`src/connections.ts`, `connections` in `chrome.storage.local`, by origin). The key
+  is the same on every site, so it identifies the person. A site that is not
+  connected and calls `keystone.connect()` or `keystone.getPublicKey()` opens a
+  "Connect" window: the same request store, limits and one-second gate as a sign
+  request, and no password, since nothing is signed. Approving a sign-in or a request
+  connects the site too, because the signature carries the key. The popup lists the
+  connected sites, each with Disconnect; a disconnected site is asked about again.
+  Disconnecting leaves the site's remembered service key (its pin) alone.
+- `window.keystone` exists on every page the content scripts run on, but
+  `isInstalled` and `version` are undefined until the site is connected
+  (`GET_STATUS`, answered over the private port). A page can still tell that the
+  extension is there by seeing that `window.keystone` exists; injecting it only on
+  connected sites is a separate, later change.
+- Pages reach the worker with four messages only, `GET_PUBKEY`, `GET_STATUS`,
+  `SIGN_IN_REQUEST` and `APPROVE_REQUEST`. Setup, unlock, approving, and listing and
+  disconnecting sites (`LIST_CONNECTIONS`, `REVOKE_CONNECTION`) come from the
+  extension's own pages; the worker ignores them from anywhere else.
 - Adding a device (`docs/PAIRING.md`) starts in the popup and runs in the worker
   (`src/pair-flow.ts`): the pairing's secrets stay in the worker and
   `chrome.storage.session`. The worker reaches a site and its relay through
@@ -246,7 +261,8 @@ scripts/check-manifest.mjs  Fails `npm run build` if the production manifest has
   allows `wasm-unsafe-eval`, which WebAssembly needs, and nothing else.
 - Tests: `npm test` (unit, against `test-vectors/`, through the WebAssembly
   build), `npm run test:e2e` (Playwright, `e2e/*.pw.ts`: the approval window's
-  gate, requests across a stopped worker and the limits, and adding a device against
+  gate, requests across a stopped worker and the limits, connecting and disconnecting a
+  site, and adding a device against
   a stand-in front desk and the real relay, which `npm run test:e2e` builds first), and
   `e2e/signing.js`, which loads the built extension in Chrome and
   checks every result with keystone-core (run both on `npm run build:dev`; their test

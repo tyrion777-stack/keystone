@@ -8,6 +8,10 @@
 // first). Every request then gets its own MessageChannel, sent over that private port, and
 // its answer comes back on the request's own port. Calls before content.ts confirms the
 // handshake reject with "Keystone not ready".
+//
+// window.keystone is on every page, but it tells a site that Keystone is installed, and which
+// version, only once the person has connected that site: until content.ts reports
+// `connected: true` over the private port, `isInstalled` and `version` are undefined.
 
 (function () {
   if ((window as unknown as Record<string, unknown>)['keystone']) return;
@@ -32,12 +36,19 @@
   const origin = window.location.origin;
   const target = origin && origin !== 'null' ? origin : '/';
 
+  const VERSION = '0.2.0';
   const boot = new Channel();
   let ready = false;
+  // Has the person connected this site? Only content.ts's word, over the private port, or a
+  // key or signature the person approved for this page, makes it true.
+  let connected = false;
   apply(setOnMessage, boot.port1, [
     (e: MessageEvent) => {
       const d = e.data as Record<string, unknown> | null;
-      if (d && d['__ks_ready'] === true) ready = true;
+      if (d && d['__ks_ready'] === true && !ready) {
+        ready = true;
+        void refreshStatus();
+      }
     },
   ]);
   apply(windowPost, win, [{ __ks_hello: true }, target, [boot.port2]]);
@@ -73,6 +84,28 @@
     });
   }
 
+  async function refreshStatus(): Promise<void> {
+    try {
+      connected = (await send('GET_STATUS'))['connected'] === true;
+    } catch {
+      connected = false;
+    }
+  }
+
+  // A call the person answers. If it gave a result, the person approved it, and that connects
+  // the site. If it failed, the site may have been disconnected meanwhile: ask.
+  async function approved<T>(type: string, extra: Record<string, unknown> | undefined, read: (r: Record<string, unknown>) => T): Promise<T> {
+    let result: T;
+    try {
+      result = read(await send(type, extra));
+    } catch (e) {
+      if (ready) void refreshStatus();
+      throw e;
+    }
+    connected = true;
+    return result;
+  }
+
   // A SignedMessage, as keystone-core reads it.
   interface SignedMessage {
     author: string;
@@ -87,27 +120,46 @@
     return signed;
   }
 
-  const keystone = freeze({
-    isInstalled: true,
-    version: '0.2.0',
+  function keyFrom(r: Record<string, unknown>): string {
+    const pubkey = r['pubkey'];
+    if (typeof pubkey !== 'string' || !pubkey) throw new ErrorCtor('Keystone could not give the public key');
+    return pubkey;
+  }
 
-    async getPublicKey(): Promise<string | null> {
-      const r = await send('GET_PUBKEY');
-      return (r['pubkey'] as string) ?? null;
+  const keystone = freeze({
+    // Both undefined until the person has connected this site.
+    get isInstalled(): true | undefined {
+      return connected ? true : undefined;
+    },
+    get version(): string | undefined {
+      return connected ? VERSION : undefined;
+    },
+
+    // Ask the person to connect this site. Resolves with their public key once they approve,
+    // and at once if the site is connected already; rejects if they say no.
+    connect(): Promise<string> {
+      return approved('GET_PUBKEY', undefined, keyFrom);
+    },
+
+    // The person's public key. A site that is not connected yet is asked about first, as
+    // with connect().
+    getPublicKey(): Promise<string> {
+      return approved('GET_PUBKEY', undefined, keyFrom);
     },
 
     // Sign in on this site. `challenge` is the service's single-use challenge: 16 to 64 bytes
     // of lowercase hex. The result is a SignedMessage naming this site and the time it
     // was signed; the service checks it with
     // keystone_core::verify_sign_in(signed, its origin, the challenge, its clock, legacy).
-    async signIn(challenge: string): Promise<SignedMessage> {
-      return signedFrom(await send('SIGN_IN', { challenge }));
+    // Approving a sign-in connects the site.
+    signIn(challenge: string): Promise<SignedMessage> {
+      return approved('SIGN_IN', { challenge }, signedFrom);
     },
 
     // Answer a service's signed request (keystone_core::ServiceRequest). It must be for this
     // site. The result is the approval; the service checks it with verify_approval.
-    async approve(request: SignedMessage): Promise<SignedMessage> {
-      return signedFrom(await send('APPROVE', { request }));
+    approve(request: SignedMessage): Promise<SignedMessage> {
+      return approved('APPROVE', { request }, signedFrom);
     },
   });
 

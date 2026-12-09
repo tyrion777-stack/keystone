@@ -177,7 +177,7 @@ test('the popup lists the site; Disconnect brings the connect window back', asyn
   expect(await whatSiteSees()).toEqual({ isInstalled: true, version: expect.any(String) });
 });
 
-test('a page cannot list or revoke connections, and approving a sign-in connects a site', async () => {
+test('approving a sign-in connects the site: it may then read the key with no window', async () => {
   await popup.evaluate(() => chrome.storage.local.remove('connections'));
   await openSite();
   expect(await whatSiteSees()).toEqual({ isInstalled: undefined, version: undefined });

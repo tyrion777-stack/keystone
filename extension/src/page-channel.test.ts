@@ -149,6 +149,8 @@ describe('handshake', () => {
     await loadContent();
     await loadInject();
     await settle();
+    // inject.ts asked for this site's status at the handshake; nothing may follow from the rogue.
+    fake.chrome.runtime.sendMessage.mockClear();
     const rogue = new MessageChannel();
     const got = vi.fn();
     rogue.port1.onmessage = got;
@@ -186,6 +188,7 @@ describe('nothing on the window bus', () => {
     await loadContent();
     await loadInject();
     await settle();
+    fake.chrome.runtime.sendMessage.mockClear();
     win.postMessage({ __ks: true, id: 'ks1', type: 'SIGN_IN', challenge: 'ab'.repeat(16) }, '*');
     await settle();
     expect(fake.chrome.runtime.sendMessage).not.toHaveBeenCalled();
@@ -233,11 +236,29 @@ describe('nothing on the window bus', () => {
     expect(onReply.mock.calls.map(c => (c[0] as MessageEvent).data)).toEqual([{ error: 'Unknown request' }]);
   });
 
+  it('content.ts passes on no request to list or disconnect sites', async () => {
+    await loadContent();
+    const ch = new MessageChannel();
+    win.postMessage({ __ks_hello: true }, ORIGIN, [ch.port2]);
+    await settle();
+    const got: unknown[] = [];
+    for (const type of ['LIST_CONNECTIONS', 'REVOKE_CONNECTION']) {
+      const req = new MessageChannel();
+      req.port1.onmessage = e => got.push(e.data);
+      ch.port1.postMessage({ type, origin: ORIGIN }, [req.port2]);
+    }
+    await settle();
+    expect(fake.chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(got).toEqual([{ error: 'Unknown request' }, { error: 'Unknown request' }]);
+  });
+
   it('errors from the worker reach only the caller', async () => {
     await loadContent();
     await loadInject();
     await settle();
     await expect(keystone().approve({})).rejects.toThrow('User denied the request');
+    // After a refusal inject.ts asks for the site's status again; let that pass first.
+    await settle();
     fake.chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Extension context invalidated.'));
     await expect(keystone().getPublicKey()).rejects.toThrow('Extension context invalidated.');
     expect(win.bus).toEqual([{ __ks_hello: true }]);
