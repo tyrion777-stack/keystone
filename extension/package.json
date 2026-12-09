@@ -14,18 +14,22 @@
     "test": "vitest run",
     "pretypecheck": "npm run wasm",
     "typecheck": "tsc --noEmit",
+    "pretest:e2e": "cargo build --manifest-path ../Cargo.toml -p keystone-relay",
     "test:e2e": "playwright test"
   },
   "dependencies": {
     "@noble/curves": "^1.6.0",
-    "@noble/hashes": "^1.5.0"
+    "@noble/hashes": "^1.5.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.0.0",
     "@playwright/test": "^1.65.2",
     "@types/chrome": "^0.0.268",
     "@types/node": "^26.0.0",
+    "@types/qrcode": "^1.5.6",
     "happy-dom": "^21.0.4",
+    "jsqr": "^1.4.0",
     "typescript": "^5.4.0",
     "vite": "^5.2.0",
     "vitest": "^2.1.9"
