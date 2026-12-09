@@ -11,6 +11,9 @@ export default defineConfig({
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) => filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
+			// SvelteKit 3 removed the built-in $lib alias (it is #lib now); this keeps the
+			// existing imports working without touching the source.
+			alias: { $lib: 'src/lib' },
 			adapter: adapter({ fallback: 'index.html' })
 		})
 	]
