@@ -9,7 +9,10 @@ function show(view: View) {
     (document.getElementById(`v-${v}`) as HTMLElement).hidden = v !== view;
   }
   // Adding a device is offered while unlocked; if the key locks meanwhile, ask to unlock.
-  if (view === 'main') showPairing(() => show('locked'));
+  if (view === 'main') {
+    showPairing(() => show('locked'));
+    void showSites();
+  }
 }
 
 function setErr(id: string, msg: string) {
@@ -158,5 +161,38 @@ el('m-pubkey').addEventListener('click', () => {
   const text = el('m-pubkey').textContent ?? '';
   navigator.clipboard.writeText(text).catch(() => {/* non-fatal */});
 });
+
+// --- Connected sites ---
+// The sites that may read the public key (src/connections.ts). Disconnect takes a site off
+// the list; it is asked about again the next time it wants the key.
+async function showSites() {
+  const answer = await send({ type: 'LIST_CONNECTIONS' }).catch(() => undefined);
+  const listed = answer?.['connections'];
+  const sites = Array.isArray(listed) ? listed : [];
+  const list = el('c-list');
+  list.replaceChildren();
+  for (const site of sites) {
+    const origin = (site as { origin?: unknown } | null)?.origin;
+    if (typeof origin !== 'string') continue;
+    const row = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'site-origin';
+    // A site's name goes in as text, never as markup.
+    name.textContent = origin;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-ghost site-disconnect';
+    button.textContent = 'Disconnect';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      await send({ type: 'REVOKE_CONNECTION', origin }).catch(() => undefined);
+      await showSites();
+    });
+    row.append(name, button);
+    list.append(row);
+  }
+  el('c-none').hidden = list.childElementCount > 0;
+  el('sites').hidden = false;
+}
 
 init();

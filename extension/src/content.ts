@@ -12,11 +12,16 @@
 // refusal. The result comes later as a message the worker pushes to this document; until
 // then the request's reply port stays open here. The page stops waiting after 120 s, and so
 // does this script.
+//
+// The public key is answered at once if the person has connected this site, and in the same
+// two steps if not: the worker asks the person first. GET_STATUS says whether the site is
+// connected; inject.ts shows a site that Keystone is installed only when it is.
 
 (function () {
   // What a page may ask for, and the worker message each becomes. Nothing else is passed on.
   const REQUESTS: Record<string, (m: Record<string, unknown>) => Record<string, unknown>> = {
     GET_PUBKEY: () => ({ type: 'GET_PUBKEY' }),
+    GET_STATUS: () => ({ type: 'GET_STATUS' }),
     SIGN_IN: m => ({ type: 'SIGN_IN_REQUEST', challenge: m['challenge'] }),
     APPROVE: m => ({ type: 'APPROVE_REQUEST', request: m['request'] }),
   };
@@ -24,8 +29,12 @@
   const SIGNING = new Set(['SIGN_IN', 'APPROVE']);
   const WAIT_MS = 120_000;
 
-  // Sign requests waiting for the person: the worker's request id → where the result goes.
-  const waiting = new Map<string, { reply: MessagePort; timer: ReturnType<typeof setTimeout> }>();
+  // Requests waiting for the person: the worker's request id → where the result goes, and
+  // whether it is a signature or the public key that was asked for.
+  const waiting = new Map<
+    string,
+    { reply: MessagePort; timer: ReturnType<typeof setTimeout>; signing: boolean }
+  >();
 
   // A result for the page is a signed message or an error, and nothing else.
   function resultFor(value: unknown): Record<string, unknown> {
@@ -37,13 +46,23 @@
     return { error: 'Signing failed' };
   }
 
-  // Answers a waiting request, once.
-  function settle(requestId: string, result: Record<string, unknown>) {
+  // The answer to a request for the public key is the key, as a string, or an error.
+  function keyFor(value: unknown): Record<string, unknown> {
+    const v = value as Record<string, unknown> | null;
+    if (v && typeof v === 'object') {
+      if (typeof v['error'] === 'string' && v['error']) return { error: v['error'] };
+      if (typeof v['pubkey'] === 'string' && v['pubkey']) return { pubkey: v['pubkey'] };
+    }
+    return { error: 'Keystone could not give the public key' };
+  }
+
+  // Answers a waiting request, once, with the kind of result it asked for.
+  function settle(requestId: string, result: unknown) {
     const w = waiting.get(requestId);
     if (!w) return;
     waiting.delete(requestId);
     clearTimeout(w.timer);
-    w.reply.postMessage(result);
+    w.reply.postMessage(w.signing ? resultFor(result) : keyFor(result));
     w.reply.close();
   }
 
@@ -53,7 +72,7 @@
     const m = msg as Record<string, unknown> | null;
     if (!m || typeof m !== 'object' || m['type'] !== 'KEYSTONE_RESULT') return;
     if (typeof m['requestId'] !== 'string') return;
-    settle(m['requestId'], resultFor(m['result']));
+    settle(m['requestId'], m['result']);
   });
 
   async function onRequest(event: MessageEvent) {
@@ -70,12 +89,18 @@
       const r = (await chrome.runtime.sendMessage(REQUESTS[type](msg as Record<string, unknown>))) as
         | Record<string, unknown>
         | undefined;
-      if (!SIGNING.has(type)) {
-        reply.postMessage({ ...r });
+      if (type === 'GET_STATUS') {
+        reply.postMessage({ connected: !!r && typeof r === 'object' && r['connected'] === true });
         return;
       }
+      const signing = SIGNING.has(type);
       const requestId = r && typeof r === 'object' ? r['requestId'] : undefined;
       if (typeof requestId !== 'string' || waiting.has(requestId)) {
+        if (!signing) {
+          // The key itself (this site is connected), or a refusal.
+          reply.postMessage(keyFor(r));
+          return;
+        }
         // A refusal, or something that is not an answer at all. Never a result: results
         // only come by push.
         const refused = resultFor(r);
@@ -84,7 +109,7 @@
       }
       keepOpen = true;
       const timer = setTimeout(() => settle(requestId, { error: 'Keystone: request timed out' }), WAIT_MS);
-      waiting.set(requestId, { reply, timer });
+      waiting.set(requestId, { reply, timer, signing });
     } catch (e) {
       reply.postMessage({ error: (e as Error).message });
     } finally {

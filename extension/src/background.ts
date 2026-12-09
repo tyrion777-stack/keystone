@@ -32,6 +32,7 @@ import {
   type RequestRecord,
 } from './pending-store';
 import { admitRequest, requestDenied } from './rate-limit';
+import { connectSite, isConnected, listConnections, loadConnections, revokeConnection } from './connections';
 import { newPasswordProblem } from './password-strength';
 import { createPairing } from './pair-flow';
 import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
@@ -49,14 +50,21 @@ import { nowSeconds, type SignedMessage } from '../../wasm/js/keystone-core';
 // Closing the window is Deny. A request that is missing or older than 120 s is no request:
 // nothing is signed for it. If storage.session cannot be used, requests are refused. A signed
 // result is pushed or dropped, never stored.
+//
+// The public key is asked for the same way. A page gets it at once only if the person has
+// connected its site (connections.ts). Otherwise the request waits in the same store, under
+// the same limits, behind the same window, and the key is pushed when the person approves.
 
+// What is pushed to the page: a signature, or the public key for a connect request, or an error.
 interface SignResult {
   signed?: SignedMessage;
+  pubkey?: string;
   error?: string;
 }
 
 const DENIED = 'User denied the request';
 const TIMED_OUT = 'Keystone: request timed out';
+const NO_KEY = 'No key configured';
 
 // Steps that read the store and then change it run one at a time, so two requests arriving
 // together cannot both pass the limits, and two decisions cannot both take one request.
@@ -68,8 +76,9 @@ function oneAtATime<T>(step: () => Promise<T>): Promise<T> {
 }
 
 // A web page reaches the worker only through content.ts, and only with these messages.
-// Everything else (setup, unlock, approving a request) comes from the extension's own pages.
-const PAGE_MESSAGES = new Set(['GET_PUBKEY', 'SIGN_IN_REQUEST', 'APPROVE_REQUEST']);
+// Everything else (setup, unlock, approving a request, listing and disconnecting sites) comes
+// from the extension's own pages.
+const PAGE_MESSAGES = new Set(['GET_PUBKEY', 'GET_STATUS', 'SIGN_IN_REQUEST', 'APPROVE_REQUEST']);
 
 function isExtensionPage(sender: chrome.runtime.MessageSender): boolean {
   return sender.id === chrome.runtime.id && (sender.url ?? '').startsWith(chrome.runtime.getURL(''));
@@ -114,10 +123,50 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       setupGenerate(msg.password as string).then(sendResponse);
       return true;
 
-    case 'GET_PUBKEY':
-      chrome.storage.local.get('pubkeyHex').then(d => {
-        sendResponse({ pubkey: (d['pubkeyHex'] as string) ?? null });
-      });
+    case 'GET_PUBKEY': {
+      // The popup reads the key directly. A web page gets it only once its site is connected.
+      if (isExtensionPage(sender)) {
+        storedPubkey().then(pubkey => sendResponse({ pubkey }));
+        return true;
+      }
+      const origin = senderOrigin(sender);
+      const from = asker(sender);
+      if (!origin || !from) {
+        sendResponse({ error: 'Keystone cannot tell which page is asking' });
+        return false;
+      }
+      pubkeyFor(origin, from).catch(refusal).then(sendResponse);
+      return true;
+    }
+
+    case 'GET_STATUS': {
+      // Whether the asking page's site is connected, and nothing more. An extension page is
+      // no site.
+      const origin = isExtensionPage(sender) ? null : senderOrigin(sender);
+      if (!origin) {
+        sendResponse({ connected: false });
+        return false;
+      }
+      isConnected(origin).then(
+        connected => sendResponse({ connected }),
+        () => sendResponse({ connected: false }),
+      );
+      return true;
+    }
+
+    // Extension pages only: the check at the top of this listener ignores these from a page.
+    case 'LIST_CONNECTIONS':
+      loadConnections().then(
+        all => sendResponse({ connections: listConnections(all) }),
+        () => sendResponse({ connections: [] }),
+      );
+      return true;
+
+    case 'REVOKE_CONNECTION':
+      oneAtATime(() => revokeConnection(msg.origin)).then(
+        ok => sendResponse({ ok }),
+        () => sendResponse({ ok: false }),
+      );
       return true;
 
     case 'GET_SESSION_STATUS':
@@ -310,6 +359,28 @@ async function openWithPassword(storage: Record<string, unknown>, password: stri
   return seed;
 }
 
+async function storedPubkey(): Promise<string | null> {
+  const d = await chrome.storage.local.get('pubkeyHex');
+  const pubkey = d['pubkeyHex'];
+  return typeof pubkey === 'string' && pubkey ? pubkey : null;
+}
+
+// The public key for a page. A connected site gets it at once. Any other site gets a connect
+// window, like every other request: the key follows by push if the person approves.
+async function pubkeyFor(origin: string, from: Asker): Promise<SignResult | { requestId: string }> {
+  if (await isConnected(origin)) {
+    const pubkey = await storedPubkey();
+    return pubkey ? { pubkey } : { error: NO_KEY };
+  }
+  return askPerson({ kind: 'connect', origin }, from);
+}
+
+// The person approved, so the site may know the key from now on. A signature given to a site
+// carries the key, so approving one connects the site as well.
+async function connect(origin: string): Promise<void> {
+  await oneAtATime(() => connectSite(origin, nowSeconds()));
+}
+
 // Every request opens the approval window, locked or not: the person sees which site is asking
 // before anything is signed. Unlocked only means no password is asked for.
 function refusal(e: unknown): SignResult {
@@ -352,7 +423,7 @@ async function askPerson(p: Pending, from: Asker): Promise<{ requestId: string }
       url: chrome.runtime.getURL(`approval.html?id=${requestId}`),
       type: 'popup',
       width: 420,
-      height: p.kind === 'sign-in' ? 360 : 480,
+      height: p.kind === 'sign-in' || p.kind === 'connect' ? 360 : 480,
       focused: true,
     });
     windowId = win?.id;
@@ -391,15 +462,20 @@ async function handleApproved(requestId: string, password: string | undefined): 
   };
 
   try {
-    if (!(await getRequest(requestId, Date.now()))) {
+    const waiting = await getRequest(requestId, Date.now());
+    if (!waiting) {
       // Missing, expired or already decided: nothing to sign. Clear away what ran out.
       await sweep();
+      return {};
+    }
+    if (waiting.pending.kind === 'connect') {
+      await connectApproved(requestId);
       return {};
     }
 
     const storage = await chrome.storage.local.get(['encryptedSeed', 'keyFormat']);
     if (!storage['encryptedSeed']) {
-      await finish({ error: 'No key configured' });
+      await finish({ error: NO_KEY });
       return {};
     }
 
@@ -437,12 +513,35 @@ async function handleApproved(requestId: string, password: string | undefined): 
     } catch (e) {
       result = refusal(e);
     }
+    if (result.signed) {
+      // The signature tells the site the key. If this cannot be recorded the site is asked
+      // about once more later; the signature the person approved still goes out.
+      await connect(record.origin).catch(() => console.error('Keystone: could not record the connection'));
+    }
     await push(requestId, record, result);
     return {};
   } catch (e) {
     await finish({ error: (e as Error).message });
     return {};
   }
+}
+
+// The person approved a connect request. No password and no unlocking: nothing is signed, and
+// the public key is not a secret from the person. The request is taken out of the store first,
+// so it is decided once. The key goes to the page only after the connection is recorded; if it
+// cannot be recorded, the page gets an error and no key.
+async function connectApproved(requestId: string): Promise<void> {
+  const record = await oneAtATime(() => takeRequest(requestId, Date.now()));
+  if (!record || record.pending.kind !== 'connect') return;
+  let result: SignResult;
+  try {
+    const pubkey = await storedPubkey();
+    if (pubkey) await connect(record.origin);
+    result = pubkey ? { pubkey } : { error: NO_KEY };
+  } catch {
+    result = { error: 'Keystone could not connect this site' };
+  }
+  await push(requestId, record, result);
 }
 
 // The person chose to forget a site's old key after seeing it change. Nothing is signed; the

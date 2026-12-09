@@ -134,7 +134,10 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
 - [x] Key vault — Argon2id + AES-256-GCM in `chrome.storage.local` (v3 blob; older
       PBKDF2 blobs move to it on the next unlock)
 - [x] Session unlock — seed cached in `chrome.storage.session` for 30 min
-- [x] `window.keystone.getPublicKey()` — returns pubkey hex or null if uninstalled
+- [x] `window.keystone.connect()` / `getPublicKey()` — the public key, only for a site the
+      person has connected: a site that is not connected opens a "Connect" approval window
+      first. `isInstalled` and `version` are undefined until then. The popup lists the
+      connected sites, each with Disconnect.
 - [x] `window.keystone.signIn(challenge)` — signs text the extension builds, naming the
       page's real origin and the challenge; returns a `SignedMessage`. There is no
       `sign()`: the extension never signs text a page chose.

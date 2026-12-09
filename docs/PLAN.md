@@ -284,7 +284,8 @@ The identity wallet. This is the leap from "auth plugin per site" to
   - `window.keystone.signIn(challenge)` — signs a sign-in the extension builds, naming
     the page's real origin, the challenge and the time of signing (never text the page chose)
   - `window.keystone.approve(request)` — answers a service's signed request for this site
-  - `window.keystone.getPublicKey()` — returns your pubkey
+  - `window.keystone.connect()` / `getPublicKey()` — returns your pubkey, once you have
+    connected the site (it asks you first)
 - Any site that calls those functions gets Keystone auth working
 - You set your password once at install. Done forever.
 - Works across all tabs, all sites, all sessions

@@ -38,7 +38,7 @@ export class StoreUnavailable extends Refused {
 }
 
 const PREFIX = 'req_';
-const KINDS = ['sign-in', 'approve', 'blocked'];
+const KINDS = ['sign-in', 'approve', 'blocked', 'connect'];
 
 function isRecord(value: unknown): value is RequestRecord {
   if (!value || typeof value !== 'object') return false;
