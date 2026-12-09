@@ -50,7 +50,9 @@ export type Pending =
       pinnedSince: number | null;
       signed: SignedMessage;
     }
-  | { kind: 'blocked'; origin: string; service: string; serviceKey: string; pinned: Pin };
+  | { kind: 'blocked'; origin: string; service: string; serviceKey: string; pinned: Pin }
+  // The site asks to be connected: to be given the public key (connections.ts). Nothing is signed.
+  | { kind: 'connect'; origin: string };
 
 export class Refused extends Error {}
 
@@ -141,6 +143,7 @@ export async function contentToSign(p: Pending, pins: Pins, now?: number): Promi
     return { kind: 'signin', content: await signInText(p.origin, p.challenge, now ?? nowSeconds()) };
   }
   if (p.kind === 'blocked') throw new Refused('This site’s key changed; nothing was signed');
+  if (p.kind === 'connect') throw new Refused('Connecting a site signs nothing');
   const again = await prepareApproval(p.signed, p.origin, pins, now);
   if (again.kind !== 'approve') throw new Refused('This site’s key changed; nothing was signed');
   const content = (await verifyRequest(p.signed, now)).approvalContent;

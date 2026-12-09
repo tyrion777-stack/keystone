@@ -53,7 +53,7 @@ test.beforeAll(async () => {
   site = await context.newPage();
   await site.goto(`${origin}/`);
   try {
-    await site.waitForFunction(() => (window as any).keystone?.isInstalled, null, { timeout: 15_000 });
+    await site.waitForFunction(() => 'keystone' in window, null, { timeout: 15_000 });
   } catch (e) {
     console.log('site never got window.keystone:', site.url(), await site.content().catch(() => '?'));
     throw e;

@@ -12,6 +12,7 @@ const errEl      = document.getElementById('ap-error')    as HTMLElement;
 const pwBlock    = document.getElementById('ap-pw-block') as HTMLElement;
 
 // Unlocked: approving is one click. Locked, or the session ran out meanwhile: ask for the password.
+// Connecting a site signs nothing, so it never asks for one.
 let needPassword = true;
 
 // A site opens this window while the person may be typing into the site, so nothing here takes
@@ -27,6 +28,7 @@ const gate = createGate({
 });
 let shown = false;
 let busy = false;
+let connecting = false;
 
 function refreshButtons() {
   approveBtn.disabled = busy || !gate.armed;
@@ -67,6 +69,14 @@ function render(req: Pending) {
     text('req-ask', 'Sign in to this site with your Keystone?');
     text('req-note', 'The signature names this site, so it cannot be used anywhere else.');
     approveBtn.textContent = 'Sign in';
+    return;
+  }
+
+  if (req.kind === 'connect') {
+    text('title', 'Connect');
+    text('req-ask', 'Connect this site to your Keystone?');
+    text('req-note', 'This site will be able to recognise you.');
+    approveBtn.textContent = 'Connect';
     return;
   }
 
@@ -125,7 +135,11 @@ async function init() {
   render(req);
   (document.getElementById('loading') as HTMLElement).hidden = true;
   (document.getElementById('content') as HTMLElement).hidden = false;
-  if (req.kind !== 'blocked') {
+  if (req.kind === 'connect') {
+    connecting = true;
+    needPassword = false;
+    pwBlock.hidden = true;
+  } else if (req.kind !== 'blocked') {
     if (req.unlocked) {
       needPassword = false;
       pwBlock.hidden = true;
@@ -145,7 +159,7 @@ async function approve() {
   const label = approveBtn.textContent;
   busy = true;
   refreshButtons();
-  approveBtn.textContent = needPassword ? 'Unlocking…' : 'Signing…';
+  approveBtn.textContent = needPassword ? 'Unlocking…' : connecting ? 'Connecting…' : 'Signing…';
   errEl.textContent = '';
 
   const result = await chrome.runtime.sendMessage({

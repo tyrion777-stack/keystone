@@ -76,7 +76,9 @@ async function loadCore() {
 
   const page = await browser.newPage();
   await page.goto(`${ORIGIN}/`);
-  await page.waitForFunction(() => window.keystone?.isInstalled);
+  // A site that is not connected yet is not told that Keystone is installed (src/inject.ts).
+  await page.waitForFunction(() => 'keystone' in window);
+  check(await page.evaluate(() => window.keystone.isInstalled) === undefined, 'before the person approves anything, the site is not told Keystone is installed');
 
   const windowsOpened = () => browser.targets().filter(t => t.url().includes('approval.html')).length;
   // A window that was just answered may still be closing: the next window is one not seen yet.
@@ -122,6 +124,7 @@ async function loadCore() {
   check(here.ok && here.person === pubkey && here.form === 'domain', 'core accepts the sign-in on this site, signed as a sign-in');
   check(!core({ op: 'verify_as', signed: signIn, kind: 'approval' }).ok, 'the sign-in does not pass as an approval');
   check(!core({ op: 'verify_sign_in', signed: signIn, origin: 'https://bank.example.com', challenge, now: now() }).ok, 'core refuses the same sign-in at another site');
+  check(await page.evaluate(() => window.keystone.isInstalled) === true && await page.evaluate(() => window.keystone.getPublicKey()) === pubkey, 'the approved sign-in connected the site: it may read the key');
 
   // 3. A request for another site is refused before any window.
   const elsewhere = await tryCall('approve', request({ origin: 'https://bank.example.com' }));

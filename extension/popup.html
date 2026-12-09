@@ -75,6 +75,12 @@
       background: #fef2f2; border: 1px solid #fca5a5; border-radius: 6px;
       padding: 8px 10px; color: #991b1b;
     }
+    .sites { border-top: 1px solid #e5e7eb; margin-top: 16px; padding-top: 14px; }
+    .sites .note { color: #888; font-size: 11px; margin: 0; }
+    #c-list { list-style: none; margin: 0; padding: 0; }
+    #c-list li { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .site-origin { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
+    #c-list .btn { width: auto; margin: 0; padding: 4px 10px; font-size: 12px; }
     .pair-result { border-radius: 6px; padding: 10px; margin-top: 10px; background: #fef2f2; border: 1px solid #fca5a5; }
     .pair-result[data-outcome="added"] { background: #f0fdf4; border-color: #86efac; }
     .fingerprint {
@@ -87,7 +93,7 @@
     .btn:disabled { background: #9ca3af; cursor: default; }
     /* The QR code needs the room: at least 300 px a side, inside Chrome's 800 x 600 popup. */
     body.pairing-qr { width: 460px; padding-top: 12px; }
-    body.pairing-qr .sub, body.pairing-qr #m-key, body.pairing-qr .pair-title { display: none; }
+    body.pairing-qr .sub, body.pairing-qr #m-key, body.pairing-qr .sites, body.pairing-qr .pair-title { display: none; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -139,6 +145,13 @@
       <div class="key-label">Your public key</div>
       <div class="pubkey" id="m-pubkey" title="Click to copy"></div>
       <button class="btn btn-ghost" id="m-lock">Lock</button>
+    </div>
+
+    <!-- Sites that may read the public key (src/popup.ts). Names go in as text only. -->
+    <div class="sites" id="sites" hidden>
+      <div class="pair-title">Connected sites</div>
+      <ul id="c-list"></ul>
+      <p class="note" id="c-none">No site is connected. A site asks you before it can recognise you.</p>
     </div>
 
     <!-- Adding a device (src/popup-pairing.ts). Nothing here takes focus by itself. -->

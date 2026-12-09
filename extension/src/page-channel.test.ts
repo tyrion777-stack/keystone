@@ -37,7 +37,9 @@ class FakeWindow extends EventTarget {
 }
 
 type Keystone = {
-  isInstalled: boolean;
+  isInstalled: true | undefined;
+  version: string | undefined;
+  connect(): Promise<string>;
   getPublicKey(): Promise<string | null>;
   signIn(challenge: string): Promise<unknown>;
   approve(request: unknown): Promise<unknown>;
@@ -147,6 +149,8 @@ describe('handshake', () => {
     await loadContent();
     await loadInject();
     await settle();
+    // inject.ts asked for this site's status at the handshake; nothing may follow from the rogue.
+    fake.chrome.runtime.sendMessage.mockClear();
     const rogue = new MessageChannel();
     const got = vi.fn();
     rogue.port1.onmessage = got;
@@ -184,6 +188,7 @@ describe('nothing on the window bus', () => {
     await loadContent();
     await loadInject();
     await settle();
+    fake.chrome.runtime.sendMessage.mockClear();
     win.postMessage({ __ks: true, id: 'ks1', type: 'SIGN_IN', challenge: 'ab'.repeat(16) }, '*');
     await settle();
     expect(fake.chrome.runtime.sendMessage).not.toHaveBeenCalled();
@@ -231,11 +236,29 @@ describe('nothing on the window bus', () => {
     expect(onReply.mock.calls.map(c => (c[0] as MessageEvent).data)).toEqual([{ error: 'Unknown request' }]);
   });
 
+  it('content.ts passes on no request to list or disconnect sites', async () => {
+    await loadContent();
+    const ch = new MessageChannel();
+    win.postMessage({ __ks_hello: true }, ORIGIN, [ch.port2]);
+    await settle();
+    const got: unknown[] = [];
+    for (const type of ['LIST_CONNECTIONS', 'REVOKE_CONNECTION']) {
+      const req = new MessageChannel();
+      req.port1.onmessage = e => got.push(e.data);
+      ch.port1.postMessage({ type, origin: ORIGIN }, [req.port2]);
+    }
+    await settle();
+    expect(fake.chrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(got).toEqual([{ error: 'Unknown request' }, { error: 'Unknown request' }]);
+  });
+
   it('errors from the worker reach only the caller', async () => {
     await loadContent();
     await loadInject();
     await settle();
     await expect(keystone().approve({})).rejects.toThrow('User denied the request');
+    // After a refusal inject.ts asks for the site's status again; let that pass first.
+    await settle();
     fake.chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Extension context invalidated.'));
     await expect(keystone().getPublicKey()).rejects.toThrow('Extension context invalidated.');
     expect(win.bus).toEqual([{ __ks_hello: true }]);
@@ -369,7 +392,6 @@ describe('window.keystone', () => {
     expect(d.writable).toBe(false);
     expect(d.configurable).toBe(false);
     expect(Object.isFrozen(d.value)).toBe(true);
-    expect(keystone().isInstalled).toBe(true);
   });
 
   it('keeps working after a page script replaces MessageChannel and postMessage', async () => {
@@ -392,6 +414,143 @@ describe('window.keystone', () => {
     // content.ts (another world in a real browser) shares this test's prototype, so only
     // what inject.ts sends is checked: it never went through the replaced functions.
     expect(stolen.filter(d => (d as Record<string, unknown>)?.['type'] === 'SIGN_IN')).toEqual([]);
+  });
+});
+
+describe('a site learns that Keystone is installed, and its version, only once connected', () => {
+  // The worker's answers for this document's site.
+  function worker(over: Record<string, (msg: Record<string, unknown>) => unknown>) {
+    fake.chrome.runtime.sendMessage.mockImplementation(async (msg: Record<string, unknown>) => {
+      const answer = over[msg['type'] as string];
+      return answer ? answer(msg) : {};
+    });
+  }
+  async function load() {
+    await loadContent();
+    await loadInject();
+    await settle();
+  }
+
+  it('not connected: isInstalled and version are undefined', async () => {
+    worker({ GET_STATUS: () => ({ connected: false }) });
+    await load();
+    expect(keystone().isInstalled).toBeUndefined();
+    expect(keystone().version).toBeUndefined();
+    expect(JSON.stringify(keystone())).not.toMatch(/\d+\.\d+\.\d+/);
+    expect(fake.chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'GET_STATUS' });
+  });
+
+  it('before the content script has answered at all: undefined', async () => {
+    worker({ GET_STATUS: () => ({ connected: true }) });
+    await loadInject();
+    expect(keystone().isInstalled).toBeUndefined();
+    expect(keystone().version).toBeUndefined();
+    await settle();
+    expect(keystone().isInstalled).toBeUndefined();
+  });
+
+  it('connected: isInstalled is true and version is a version', async () => {
+    worker({ GET_STATUS: () => ({ connected: true }) });
+    await load();
+    expect(keystone().isInstalled).toBe(true);
+    expect(keystone().version).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it('only connected:true counts', async () => {
+    for (const answer of [undefined, null, {}, { connected: 'true' }, { connected: 1 }, { error: 'x' }, 'true']) {
+      vi.resetModules();
+      win = new FakeWindow();
+      (globalThis as unknown as { window: unknown }).window = win;
+      worker({ GET_STATUS: () => answer });
+      await load();
+      expect(keystone().isInstalled, JSON.stringify(answer)).toBeUndefined();
+      expect(keystone().version, JSON.stringify(answer)).toBeUndefined();
+    }
+  });
+
+  it('the content script passes on connected and nothing else', async () => {
+    worker({ GET_STATUS: () => ({ connected: true, pubkey: 'dd'.repeat(32), since: 5 }) });
+    await loadContent();
+    const ch = new MessageChannel();
+    win.postMessage({ __ks_hello: true }, ORIGIN, [ch.port2]);
+    await settle();
+    const req = new MessageChannel();
+    const got: unknown[] = [];
+    req.port1.onmessage = e => got.push(e.data);
+    ch.port1.postMessage({ type: 'GET_STATUS' }, [req.port2]);
+    await settle();
+    expect(got).toEqual([{ connected: true }]);
+  });
+
+  it('connect() asks for the key; once the person approves, the site is connected', async () => {
+    worker({
+      GET_STATUS: () => ({ connected: false }),
+      GET_PUBKEY: () => decideSoon({ pubkey: 'dd'.repeat(32) }),
+    });
+    await load();
+    expect(keystone().isInstalled).toBeUndefined();
+    await expect(keystone().connect()).resolves.toBe('dd'.repeat(32));
+    expect(keystone().isInstalled).toBe(true);
+    expect(keystone().version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(win.bus).toEqual([{ __ks_hello: true }]);
+  });
+
+  it('connect() denied: the call rejects and nothing is revealed', async () => {
+    worker({
+      GET_STATUS: () => ({ connected: false }),
+      GET_PUBKEY: () => decideSoon({ error: 'User denied the request' }),
+    });
+    await load();
+    await expect(keystone().connect()).rejects.toThrow('User denied the request');
+    await expect(keystone().getPublicKey()).rejects.toThrow('User denied the request');
+    await settle();
+    expect(keystone().isInstalled).toBeUndefined();
+    expect(keystone().version).toBeUndefined();
+  });
+
+  it('getPublicKey() on a connected site answers at once', async () => {
+    worker({ GET_STATUS: () => ({ connected: true }), GET_PUBKEY: () => ({ pubkey: 'dd'.repeat(32) }) });
+    await load();
+    await expect(keystone().getPublicKey()).resolves.toBe('dd'.repeat(32));
+    await expect(keystone().connect()).resolves.toBe('dd'.repeat(32));
+  });
+
+  it('a sign-in the person approved connects the site too', async () => {
+    worker({ GET_STATUS: () => ({ connected: false }), SIGN_IN_REQUEST: () => decideSoon({ signed: SIGNED }) });
+    await load();
+    await keystone().signIn('ab'.repeat(16));
+    expect(keystone().isInstalled).toBe(true);
+  });
+
+  it('a site the person disconnected finds out at its next refused call', async () => {
+    let connected = true;
+    worker({
+      GET_STATUS: () => ({ connected }),
+      GET_PUBKEY: () => (connected ? { pubkey: 'dd'.repeat(32) } : decideSoon({ error: 'User denied the request' })),
+    });
+    await load();
+    expect(keystone().isInstalled).toBe(true);
+    connected = false;
+    await expect(keystone().getPublicKey()).rejects.toThrow('User denied the request');
+    await settle();
+    expect(keystone().isInstalled).toBeUndefined();
+  });
+
+  it('a key is never taken from a pushed signature, nor a signature from a pushed key', async () => {
+    worker({
+      GET_PUBKEY: () => decideSoon({ signed: SIGNED }),
+      SIGN_IN_REQUEST: () => decideSoon({ pubkey: 'dd'.repeat(32) }),
+    });
+    await load();
+    await expect(keystone().connect()).rejects.toThrow();
+    await expect(keystone().signIn('ab'.repeat(16))).rejects.toThrow('Signing failed');
+    expect(keystone().isInstalled).toBeUndefined();
+  });
+
+  it('a key that is not a string is an error, not a key', async () => {
+    worker({ GET_PUBKEY: () => ({ pubkey: { toString: () => 'x' } }) });
+    await load();
+    await expect(keystone().connect()).rejects.toThrow();
   });
 });
 
