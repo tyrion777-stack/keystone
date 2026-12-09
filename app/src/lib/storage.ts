@@ -1,32 +1,9 @@
 import type { Pins } from './requests';
 
-const KEY_SEED   = 'ks_encrypted_seed';
-const KEY_PUBKEY = 'ks_pubkey_hex';
-const KEY_PINS   = 'ks_service_pins';
+// What the app keeps in the WebView's localStorage: the service keys it has pinned, and
+// nothing else. The key is in the vault (vault.ts), never here; seed-storage.test.ts checks.
 
-export function hasKey(): boolean {
-	return !!localStorage.getItem(KEY_SEED);
-}
-
-// The sealed key as key-blob.ts stores it: base64 of a v3 blob. An earlier build left hex (its
-// own v2), which is still opened but never written.
-export function saveKey(sealedKey: string, pubkeyHex: string): void {
-	localStorage.setItem(KEY_SEED,   sealedKey);
-	localStorage.setItem(KEY_PUBKEY, pubkeyHex);
-}
-
-export function loadEncryptedSeed(): string | null {
-	return localStorage.getItem(KEY_SEED);
-}
-
-export function loadPubkey(): string | null {
-	return localStorage.getItem(KEY_PUBKEY);
-}
-
-export function clearKey(): void {
-	localStorage.removeItem(KEY_SEED);
-	localStorage.removeItem(KEY_PUBKEY);
-}
+const KEY_PINS = 'ks_service_pins';
 
 // Service keys pinned per origin (requests.ts). Unreadable means none: every service is new
 // again, which asks more of the person, never less.

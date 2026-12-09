@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { App } from '@capacitor/app';
 	import { parseIncomingUrl } from '$lib/links';
+	import { session } from '$lib/session.svelte';
 
 	let { children } = $props();
 
@@ -19,7 +20,17 @@
 		if (ours) goto(`/scan?link=${encodeURIComponent(url)}`);
 	}
 
+	// The session locks itself (session.svelte.ts); this tells it what happens to the app. The
+	// screens send a locked session to /unlock.
+	const activity = () => session.activity();
+
 	onMount(async () => {
+		App.addListener('pause', () => session.paused());
+		App.addListener('resume', () => session.resumed());
+		for (const type of ['pointerdown', 'keydown'] as const) {
+			window.addEventListener(type, activity, { capture: true, passive: true });
+		}
+
 		const launch = await App.getLaunchUrl().catch(() => null);
 		if (launch?.url) handleDeepLink(launch.url);
 		App.addListener('appUrlOpen', (e) => handleDeepLink(e.url));

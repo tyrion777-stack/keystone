@@ -1,11 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { getPublicKeyHex } from '$lib/crypto';
-	import { lastKdfTiming, openStoredSeed } from '$lib/key-blob';
-	import { backupFileName, createBackupFile } from '$lib/backup-file';
+	import { backupFileName } from '$lib/backup-file';
 	import { MIN_PASSWORD_CODE_POINTS, newPasswordProblem } from '$lib/password-strength';
-	import { SeedVault } from '$lib/seed-vault';
-	import { loadEncryptedSeed } from '$lib/storage';
+	import { confirmPassword, exportBackup, lastKdfTiming, saveBackupFile } from '$lib/vault';
 	import { session } from '$lib/session.svelte';
 	import StrengthMeter from '$lib/StrengthMeter.svelte';
 
@@ -32,12 +29,8 @@
 		error = ''; loading = true;
 		await tick();
 		try {
-			const stored = loadEncryptedSeed();
-			if (!stored || !session.pubkey) { goto('/unlock', { replaceState: true }); return; }
-			const seed = await openStoredSeed(stored, appPassword);
-			const same = getPublicKeyHex(seed) === session.pubkey;
-			seed.fill(0);
-			if (!same) throw new Error('The stored key is not the one that is unlocked.');
+			if (!session.pubkey) { goto('/unlock', { replaceState: true }); return; }
+			await confirmPassword(appPassword, session.pubkey);
 			appPassword = '';
 			step = 'password';
 		} catch (e: unknown) {
@@ -61,12 +54,12 @@
 		await tick();
 		try {
 			if (!fileText) {
-				fileText = await createBackupFile(seed, password);
+				fileText = await exportBackup(seed, password);
 				const t = lastKdfTiming();
 				kdfSeconds = t ? (t.ms / 1000).toFixed(1) : '';
 				password = ''; confirm = '';
 			}
-			const { saved } = await SeedVault.saveBackupFile({ name: backupFileName(pubkey), text: fileText });
+			const saved = await saveBackupFile(backupFileName(pubkey), fileText);
 			if (!saved) { notice = 'Nothing was saved. Choose a place to keep the file.'; return; }
 			fileText = '';
 			step = 'done';

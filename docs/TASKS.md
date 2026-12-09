@@ -165,6 +165,31 @@ Build: `cd extension && npm run build` → load `dist/` unpacked in Chrome.
 
 ---
 
+## Phone App
+*Goal: the same key on the phone, approving what a service's screen asks for*
+
+Located at `app/` (SvelteKit + Capacitor, Android). Build and device checks: `app/README.md`.
+
+- [x] Key vault — the key sealed with the app password (v3 blob), encrypted again by an
+      Android Keystore key (StrongBox where present, else the TEE), in a file outside every
+      backup. Nothing of the key is in the WebView's storage; a key an older build kept in
+      `localStorage` moves into the vault at the next unlock and is then deleted there.
+- [x] Biometric unlock (optional) — a strong biometric for every unlock, through the system
+      prompt; turned off by the system when the phone's fingerprints or face change, then
+      offered again after a password unlock. The app password always works.
+- [x] Lock wipes the key from memory; auto-lock 60 s after the app goes to the background
+      and after 5 min idle.
+- [x] Backup file (v3, shared with the extension), saved and opened through the system file
+      picker; new passwords at least 12 characters.
+- [x] No Android backup or device transfer, no screenshots, no plugin logging.
+- [ ] The vault and the biometric prompt checked on a rooted emulator and on real phones
+      (the procedure is in `app/README.md`); Android build and tests in CI.
+- [ ] Change password.
+- [ ] Revocation of a lost phone's key (`HARDWARE_KEYS_PLAN.md`, stage 5).
+- [ ] Keys made in the chip (`HARDWARE_KEYS_PLAN.md`, stage 6); iPhone.
+
+---
+
 ## Phase 6 — Ecosystem
 *Goal: Keystone identities work everywhere, not just Keystone apps*
 

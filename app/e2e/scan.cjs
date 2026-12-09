@@ -104,8 +104,11 @@ async function loadCore() {
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Skip'), { timeout: 30000 });
   await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip').click());
   await page.waitForFunction(() => location.pathname === '/home', { timeout: 30000 });
-  const pubkey = await page.evaluate(() => localStorage.getItem('ks_pubkey_hex'));
+  // The key is in the vault, not in web storage: the public key is read off the home screen.
+  const pubkey = await page.$eval('.pubkey', e => e.textContent.trim());
   check(/^[0-9a-f]{64}$/.test(pubkey), 'identity created');
+  check(await page.evaluate(() => localStorage.getItem('ks_encrypted_seed') === null && localStorage.getItem('ks_pubkey_hex') === null),
+    'nothing of the key is in localStorage');
 
   // Open a link in the running app, as the layout does for a tapped App Link or keystone:// link.
   const open = async url => {
