@@ -148,3 +148,74 @@ describe('popup setup: backup key', () => {
     expect(css).not.toMatch(/user-select\s*:\s*all/);
   });
 });
+
+describe('popup: connected sites', () => {
+  const A = 'https://desk.example.com';
+  const B = 'https://other.example.com';
+  let sites: { origin: string; since: number }[];
+
+  async function openMain() {
+    document.documentElement.innerHTML = HTML.replace(/<!DOCTYPE html>|<html[^>]*>|<\/html>/gi, '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '');
+    fake.chrome.runtime.sendMessage.mockReset();
+    fake.chrome.runtime.sendMessage.mockImplementation(async (msg: Record<string, unknown>) => {
+      switch (msg['type']) {
+        case 'CHECK_SETUP': return { hasKey: true };
+        case 'GET_SESSION_STATUS': return { locked: false };
+        case 'GET_PUBKEY': return { pubkey: PUB };
+        case 'LIST_CONNECTIONS': return { connections: sites };
+        case 'REVOKE_CONNECTION':
+          sites = sites.filter(s => s.origin !== msg['origin']);
+          return { ok: true };
+        default: return {};
+      }
+    });
+    vi.resetModules();
+    await import('./popup');
+    await settle();
+    await settle();
+  }
+  const rows = () => [...el('c-list').querySelectorAll('li')];
+
+  beforeEach(() => {
+    sites = [{ origin: A, since: 1_800_000_000 }, { origin: B, since: 1_800_000_500 }];
+  });
+
+  it('the main view lists each connected site with a Disconnect button', async () => {
+    await openMain();
+    expect(el('v-main').hidden).toBe(false);
+    expect(rows().map(r => r.querySelector('.site-origin')?.textContent)).toEqual([A, B]);
+    expect(rows().every(r => r.querySelector('button')?.textContent === 'Disconnect')).toBe(true);
+    expect(el('c-none').hidden).toBe(true);
+  });
+
+  it('says so when no site is connected', async () => {
+    sites = [];
+    await openMain();
+    expect(rows()).toEqual([]);
+    expect(el('c-none').hidden).toBe(false);
+  });
+
+  it('Disconnect revokes that site and takes it off the list', async () => {
+    await openMain();
+    rows()[0].querySelector('button')!.click();
+    await settle();
+    await settle();
+    expect(fake.chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'REVOKE_CONNECTION', origin: A });
+    expect(rows().map(r => r.querySelector('.site-origin')?.textContent)).toEqual([B]);
+  });
+
+  it('a site name is shown as text, never as markup', async () => {
+    sites = [{ origin: 'https://<img src=x onerror=alert(1)>.example.com', since: 1 }];
+    await openMain();
+    expect(el('c-list').querySelector('img')).toBeNull();
+    expect(rows()[0].querySelector('.site-origin')?.textContent).toBe(sites[0].origin);
+  });
+
+  it('a list that is not a list shows nothing', async () => {
+    sites = 'nope' as unknown as typeof sites;
+    await openMain();
+    expect(rows()).toEqual([]);
+    expect(el('c-none').hidden).toBe(false);
+  });
+});
